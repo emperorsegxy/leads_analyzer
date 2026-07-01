@@ -1,0 +1,8 @@
+.env
+__pycache__/
+lib/
+.DS_Store
+output
+
+src/old_outputs
+src/leads_analyzer/output

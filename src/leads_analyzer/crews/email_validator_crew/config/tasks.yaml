@@ -1,0 +1,218 @@
+criteria_check_task:
+  description: >
+    Evaluate the email below against five quality criteria. For each
+    criterion, identify the specific line or pattern that determined
+    your verdict — do not give general impressions.
+
+    EMAIL UNDER REVIEW (iteration {iteration} of 5)
+    ---
+    Subject: {email_subject}
+
+    {email_body}
+    ---
+    WORD COUNT: {word_count}
+
+    CONTACT: {contact_name}, {contact_title} at {company_name}
+
+    CRITERIA — evaluate each one independently:
+
+    1. WARM
+    Does the email feel genuinely warm — like the sender actually
+    cares about the recipient's situation? Or does warmth feel
+    performed, like a tone layer applied on top of a cold pitch?
+    Pass: the reader would feel seen and considered.
+    Fail: the warmth reads as a technique, not a human disposition.
+
+    2. GENUINELY HUMAN
+    Could a real person have written this on a normal workday, or
+    does it carry the fingerprints of a template or generation tool?
+    Look for: formulaic transitions, over-precise phrasing, hedging
+    language, sentences that sound structured rather than spoken,
+    or any phrase that would make a person cringe if they said it aloud.
+    Pass: reads naturally as individual human voice.
+    Fail: one or more "tells" that break the illusion.
+
+    3. KIND
+    Does the email respect the recipient's time, intelligence, and
+    autonomy? Does it make an ask that is fair, or does it presume
+    on their attention? Does it avoid condescension, excessive
+    flattery, or manufactured urgency?
+    Pass: the recipient would feel respected, not targeted.
+    Fail: the tone imposes, flatters manipulatively, or rushes.
+
+    4. BRIEF
+    Is the body between 150 and 200 words? Does every sentence earn
+    its place, or are there filler phrases, redundant explanations, or
+    ideas that could be cut without losing meaning? An email under 150
+    words is too thin to make a case; one over 200 words asks too much
+    of a busy executive's attention.
+    Pass: 150–200 words and no sentence is wasted.
+    Fail: under 150 words (too thin), over 200 words (too long), or
+    within range but padded with sentences that add no meaning.
+
+    5. ON BUSINESS
+    Is the email's purpose clear? Does it make exactly one relevant
+    ask? Would the recipient know immediately why they are receiving
+    it and what the sender wants?
+    Pass: single clear purpose, single clear ask, obviously relevant.
+    Fail: vague purpose, multiple asks, or the relevance is assumed
+    rather than demonstrated.
+
+    6. SPECIFIC
+    Does the email name a concrete pain point with a real-world
+    consequence — not "challenges", "opportunities to streamline",
+    or "alignment issues", but the actual thing that breaks, delays,
+    or costs them? Generic descriptions of problems fail this check.
+    Pass: at least one concrete pain named with a specific consequence
+    the recipient would recognise from their own experience.
+    Fail: pain described in vague, industry-generic terms that could
+    apply to any company.
+
+    7. URGENT
+    Does the email give the recipient a reason to act now rather than
+    flag it for later and never return? Urgency does not mean pressure
+    — it means connecting the pain to something time-sensitive: their
+    current expansion, a market window, a stage of growth where the
+    problem compounds. Manufactured urgency ("limited spots!") fails.
+    Pass: there is a genuine, credible reason why this matters more
+    now than in six months.
+    Fail: no urgency signal, or the urgency feels fabricated.
+
+    8. STYLE
+    Check the entire email body for any of the following banned words
+    or phrases. A single occurrence is an automatic fail:
+      - innovative / innovation
+      - streamline / streamlined / streamlining
+      - synergy / synergies
+      - leverage (as a verb)
+      - seamlessly / seamless
+      - rapidly evolving
+      - excited to connect
+      - would love to chat
+      - crucial time / critical time / at a critical juncture
+      - challenges (as a vague noun standing in for a specific problem)
+      - opportunities to streamline / opportunities to improve
+      - excited about / thrilled about
+    Pass: none of the above appear anywhere in the body.
+    Fail: one or more appear — name every offending word or phrase
+    and provide a direct replacement for each.
+
+    For each criterion provide:
+    - verdict: pass or fail
+    - score: 1-10
+    - evidence: the exact sentence or phrase from the email that
+      determined the verdict
+    - feedback: if failed, one specific instruction on what to change
+  expected_output: >
+    Seven criteria blocks in this format:
+
+    WARM
+    Verdict: pass / fail
+    Score: X/10
+    Evidence: "[quoted sentence from email]"
+    Feedback: [specific fix if failed, "none" if passed]
+
+    GENUINELY HUMAN
+    Verdict: pass / fail
+    Score: X/10
+    Evidence: "[quoted sentence from email]"
+    Feedback: [specific fix if failed, "none" if passed]
+
+    KIND
+    Verdict: pass / fail
+    Score: X/10
+    Evidence: "[quoted sentence from email]"
+    Feedback: [specific fix if failed, "none" if passed]
+
+    BRIEF
+    Verdict: pass / fail
+    Score: X/10
+    Evidence: word count + "[any padded or missing sentence if applicable]"
+    Feedback: [specific fix if failed — too short/too long/padded; "none" if passed]
+
+    ON BUSINESS
+    Verdict: pass / fail
+    Score: X/10
+    Evidence: "[quoted sentence from email]"
+    Feedback: [specific fix if failed, "none" if passed]
+
+    SPECIFIC
+    Verdict: pass / fail
+    Score: X/10
+    Evidence: "[quoted sentence that names or fails to name a concrete pain + consequence]"
+    Feedback: [specific fix if failed, "none" if passed]
+
+    URGENT
+    Verdict: pass / fail
+    Score: X/10
+    Evidence: "[quoted sentence that conveys or fails to convey urgency]"
+    Feedback: [specific fix if failed, "none" if passed]
+
+    STYLE
+    Verdict: pass / fail
+    Score: X/10
+    Evidence: "[list every banned word or phrase found, or 'none found']"
+    Feedback: [for each banned word: the offending phrase → suggested replacement; "none" if passed]
+  agent: criteria_checker
+
+validation_verdict_task:
+  description: >
+    Take the five criteria check results and produce the final
+    validation verdict for this email (iteration {iteration} of 5).
+
+    OVERALL PASS RULE
+    The email passes if and only if ALL eight criteria are "pass".
+    A single fail is a fail. There is no partial pass.
+
+    ITERATION LOGIC
+    - If iteration < 5 and verdict is fail: produce rewrite
+      instructions. Be specific about what must change and what
+      must be preserved. The drafter should not have to guess.
+    - If iteration >= 5: the loop ends regardless of verdict.
+      If still failing, note the verdict as "max_iterations_reached",
+      document the residual issues, and identify which version across
+      all iterations was the strongest (note: you only have context
+      for the current email, so flag this for the flow to handle).
+
+    REWRITE INSTRUCTIONS (if failed and iteration < 5)
+    Blocking issues: the specific things that MUST change.
+      Be surgical — name the sentence, name the fix.
+    Preserve: the things that are working and must survive
+      the rewrite unchanged or largely intact.
+    One-line direction: a single sentence that orients the
+      drafter's next attempt — what is the most important
+      thing to get right in the next version?
+
+    POSITIVE NOTES
+    Always call out at least one thing the email does well,
+    even on a fail. This keeps the rewrite targeted rather
+    than causing the drafter to abandon what is working.
+  expected_output: >
+    VALIDATION RESULT
+    Iteration: {iteration} / 5
+    Verdict: passed / failed / max_iterations_reached
+
+    CRITERIA SUMMARY
+    - warm: pass/fail (X/10)
+    - genuinely_human: pass/fail (X/10)
+    - kind: pass/fail (X/10)
+    - brief: pass/fail (X/10)
+    - on_business: pass/fail (X/10)
+    - specific: pass/fail (X/10)
+    - urgent: pass/fail (X/10)
+    - style: pass/fail (X/10)
+
+    POSITIVE NOTES
+    [At least one thing the email does well]
+
+    BLOCKING ISSUES (if failed)
+    [Bulleted list of specific things that must change with
+    the exact fix for each — empty if passed]
+
+    REWRITE DIRECTION (if failed and iteration < 5)
+    [Single orienting sentence for the next draft]
+
+    RESIDUAL ISSUES (if max_iterations_reached)
+    [What still falls short — for sender awareness]
+  agent: validation_judge
+  output_file: output/email_validation.md

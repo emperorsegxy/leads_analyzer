@@ -1,0 +1,119 @@
+company_profile_task:
+  description: >
+    Research {company_name} and produce a structured company overview.
+
+    Find and document:
+    - Full legal name and any known trade names or brands
+    - Year founded and headquarters location
+    - All countries or regions where they have offices or operate
+    - Primary industry and any secondary industries they serve
+    - Company size (employee count range) and growth stage (startup /
+      scale-up / enterprise)
+    - A 2-3 sentence summary of what the company does and who it serves
+
+    Use the company website ({company_website}) as your primary source,
+    supplemented by LinkedIn, Crunchbase, and any news coverage you find.
+  expected_output: >
+    A structured company profile containing: company name, founded year,
+    HQ location, all operational geographies, primary and secondary
+    industries, employee count range, growth stage, and a brief description.
+    Format as clearly labelled fields, not prose.
+  agent: lead_researcher
+
+financial_research_task:
+  description: >
+    Estimate the annual revenue range for {company_name} using publicly
+    available signals. Do not fabricate figures — only use evidence you
+    can cite.
+
+    Signals to investigate:
+    - Disclosed funding rounds and total capital raised (Crunchbase,
+      press releases)
+    - Employee headcount as a proxy (LinkedIn, company site)
+    - Pricing pages or contract sizes mentioned in case studies
+    - Revenue multiples typical for their industry and stage
+    - Any analyst estimates, media reports, or SEC filings if available
+
+    Produce a low / mid / high revenue estimate range and explain the
+    signals that drive each bound.
+  expected_output: >
+    Revenue range estimate (e.g. $5M–$20M ARR) with a confidence level
+    (low / medium / high), a bullet list of the evidence signals used,
+    and a one-sentence rationale for the range. Flag if no reliable
+    signals could be found.
+  agent: financial_analyst
+
+services_research_task:
+  description: >
+    Map the complete product and service portfolio of {company_name}.
+
+    Research and document:
+    - All named products, platforms, or service lines
+    - The category each offering falls into (e.g. SaaS, professional
+      services, managed services, hardware)
+    - Target customer segments for each offering (SMB, mid-market,
+      enterprise; specific verticals)
+    - Key features or differentiators highlighted in their own marketing
+    - Any notable integrations, technology partnerships, or certifications
+      that define their offering
+
+    Use the company website ({company_website}), product pages, case
+    studies, G2/Capterra reviews, and job postings as sources.
+  expected_output: >
+    A service map listing each product or service line with: its name,
+    category, target customer segment, 2-3 key differentiators, and
+    notable integrations or certifications. Use a structured list format.
+  agent: services_analyst
+
+research_report_task:
+  description: >
+    Compile the outputs from the company profile, financial, and services
+    research into a single, polished company intelligence report for
+    {company_name}.
+
+    The report must be structured with clearly labelled sections and must
+    not introduce any new claims — only synthesise what was found in the
+    earlier tasks. Highlight any gaps where information could not be
+    confirmed.
+  expected_output: >
+    A complete company intelligence report in markdown with the following
+    sections:
+    1. Company Overview (profile facts)
+    2. Geographic Presence (all regions and offices)
+    3. Industries Served
+    4. Revenue Range (with confidence and evidence)
+    5. Products & Services (service map summary)
+    6. Key Differentiators
+    7. Research Gaps (anything that could not be confirmed)
+  agent: lead_researcher
+  output_file: output/research_report.md
+
+recent_signals_task:
+  description: >
+    Search for the most recent public signals about {company_name} covering
+    roughly the last 6–12 months.
+
+    Look for:
+    - Funding announcements or investment news
+    - Product launches, major feature releases, or roadmap posts
+    - Geographic expansion or new office openings
+    - Key executive hires or leadership changes
+    - Press coverage, awards, or industry recognition
+    - Engineering or product blog posts that hint at strategic direction
+    - Active job postings that reveal hiring priorities
+
+    Use the company website ({company_website}), Google News, TechCrunch,
+    LinkedIn, and job boards as sources.
+  expected_output: >
+    A JSON object with a single key "recent_signals" whose value is a
+    2–4 sentence plain-English summary of the most significant recent
+    developments for {company_name}. Focus on signals that suggest
+    urgency, growth, or change — things a sales team would want to
+    reference in an outreach email. Example format:
+    {"recent_signals": "Paystack launched business accounts in Q1 2025
+    and is actively hiring engineers in Kenya and Ghana. A recent
+    engineering blog post details multi-currency infrastructure work,
+    signalling imminent cross-border expansion."}
+  agent: lead_researcher
+  output_file: output/recent_signals.md
+  context: [research_report_task]

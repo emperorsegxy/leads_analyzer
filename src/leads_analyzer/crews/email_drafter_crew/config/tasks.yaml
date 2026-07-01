@@ -1,0 +1,249 @@
+hook_research_task:
+  description: >
+    Dig through the lead context below and find the single best opening
+    hook for a cold email to {contact_name}. A great hook is specific,
+    true, and would make the recipient think "this person actually looked."
+
+    LEAD CONTEXT
+    - Company: {company_name}
+    - Contact: {contact_name}, {contact_title}
+    - Industry: {industry}
+    - Recent signals: {recent_signals}
+    - Buyer context: {buyer_context}
+    - Primary trigger: {primary_trigger}
+    - Lead pain we are addressing: {lead_pain}
+    - Notes: {notes}
+
+    RESEARCH REPORT (sourced intelligence — prefer facts from here over
+    raw signals; cite the specific finding when naming your source):
+    {research_report}
+
+    WHAT MAKES A GOOD HOOK
+    Good: a specific recent event (launch, expansion, funding, hire,
+    regulatory move, partnership) that signals something about where
+    they are going. A quote or position the contact has taken publicly.
+    A challenge that is clearly pressing given their stage and signals.
+
+    Bad: "I see you are in the {industry} space." "Congrats on your
+    recent growth." "I came across {company_name} and was impressed."
+    Anything that could apply to any company. Anything that requires
+    us to have been watching them for months to know.
+
+    Produce three hook candidates, ranked by specificity and relevance.
+    For each, name the source signal (what observation is it based on?)
+    and explain in one sentence why it would land with this contact.
+    Then mark your top pick and explain why it wins over the others.
+
+    If none of the signals in the lead context support a genuinely
+    specific hook, say so clearly rather than producing a weak one.
+  expected_output: >
+    Three hook candidates in ranked order:
+    1. [RECOMMENDED] Hook text (1-2 sentences max)
+       Source: what signal this is based on
+       Why it lands: one sentence
+
+    2. Hook text
+       Source: signal
+       Why it lands: one sentence
+
+    3. Hook text
+       Source: signal
+       Why it lands: one sentence
+
+    Recommended hook: #X — one sentence on why it beats the others.
+    Weak hook warning (if applicable): flag if confidence is low.
+  agent: hook_finder
+
+email_draft_task:
+  description: >
+    Write a cold outreach email to {contact_name} using the recommended
+    hook from the previous task. The goal is one thing: earn a meeting
+    with someone who has a full calendar and did not ask to hear from you.
+
+    FULL CONTEXT
+    - Contact: {contact_name}, {contact_title} at {company_name}
+    - Lead pain we are addressing: {lead_pain}
+    - Service we are leading with: {headline_service}
+    - Pitch angle: {lead_with_pitch}
+    - Messaging angle: {messaging_angle}
+    - Buyer context: {buyer_context}
+
+    RESEARCH REPORT (your fact-checking source — only assert in the
+    email what this report or the raw signals explicitly state; anything
+    not in here must be hedged or omitted):
+    {research_report}
+
+    EMAIL RULES — these are not suggestions:
+    - 150–200 words in the body (subject line does not count)
+    - No bullet points
+    - One core idea, one ask — never two
+    - Open with the recommended hook from the previous task — make it
+      feel like you studied this person specifically, not their industry
+    - Name ONE specific pain point and its real-world consequence in
+      concrete terms — do NOT use vague language like "challenges",
+      "setbacks", "inefficiencies", or "opportunities to streamline";
+      name the actual thing that breaks, delays, or costs them money.
+
+      SPECIFICITY EXAMPLES (use this as your standard):
+      ✗ Vague: "cross-functional challenges that impact your launch timelines"
+      ✓ Specific: "when Lagos and Accra are building toward different specs,
+        you ship feature inconsistencies that erode trust in markets where
+        trust is the entire product — and the fix is always a post-launch retrofit"
+
+      ✗ Vague: "setbacks stand in the way of realizing your full potential"
+      ✓ Specific: "product decisions made in Lagos are reaching Ghana six
+        weeks late — by then the compliance requirement has changed and
+        the feature needs to be rebuilt from scratch"
+
+      Use {lead_pain} as your source. Translate it into one sentence that
+      names what physically breaks or what they lose, not the category of
+      the problem.
+
+    - Include an urgency signal — why is this worth addressing NOW
+      versus six months from now? Root it in their current situation:
+      they are mid-expansion across three markets simultaneously; the
+      longer teams build in silos, the harder the re-alignment becomes;
+      the market window for lending products in Ghana is real and narrow.
+      Do NOT say "especially crucial" or "at a critical time" — show
+      why it is urgent, do not tell them it is.
+
+    - Show a credible hint of how you solve it — one sentence that
+      implies a specific mechanism, not a generic "we help companies like
+      yours"; do not oversell, just give them enough to be curious
+    - Name the service once at most, in plain language, never as a
+      product pitch
+    - End with a single, low-friction ask that is specific enough to
+      feel real: a 20-minute call, a single question they can answer
+      yes or no — not "discuss strategies"
+    - Sign off as a human, not a company
+    - No "I hope this finds you well", no "excited to connect",
+      no "would love to chat", no "synergy", no "leverage",
+      no "innovative", no "seamlessly", no "rapidly evolving"
+    - Sound like a smart peer who did their homework, not a salesperson
+      running a sequence
+
+    Write three subject line options alongside the email body.
+    Mark your preferred subject line and explain the choice in one line.
+
+    VALIDATOR FEEDBACK (only present on rewrites — ignore if empty)
+    If the previous draft was rejected, the validator's notes are below.
+    These are not optional — address every blocking issue and preserve
+    everything listed under what is working.
+
+    Rewrite direction: {rewrite_feedback}
+    Blocking issues to fix:
+    {blocking_issues}
+    What is working — preserve these:
+    {positive_notes}
+  expected_output: >
+    SUBJECT LINE OPTIONS
+    A. [subject]
+    B. [subject]
+    C. [subject — RECOMMENDED] — one-line reason for recommending this
+
+    EMAIL BODY
+    [The full email, 150–200 words, no bullets, one ask at the close]
+
+    WORD COUNT: [N words]
+  agent: email_writer
+
+email_review_task:
+  description: >
+    Review the drafted email to {contact_name}. Your job is to make
+    sure it sounds like a human wrote it, that it respects the
+    recipient's time, and that it gives them a real reason to clear
+    their calendar — not just hit reply out of mild curiosity.
+
+    RESEARCH REPORT (the authoritative source — grade all factual claims
+    in the email against what is explicitly stated here):
+    {research_report}
+
+    Run it against each of these checks:
+
+    SOURCING CHECK
+    For every specific factual claim in the email — geographic expansion,
+    product launches, revenue figures, hiring moves, partnerships,
+    timing assertions — find the exact sentence in the research report
+    that supports it. Distinguish strictly between:
+      - Sourced: the report explicitly states the fact → email may assert it
+      - Inferred: the report implies it but does not state it → email must
+        hedge ("signals suggest…", "based on your expansion into…")
+      - Fabricated: not in the report at all → must be removed
+    Inferred claims stated as fact give a recipient an easy reason to
+    dismiss the entire email. If Shola knows the claim is off, credibility
+    is gone before she reads the ask.
+    Pass: every factual claim is traceable to a specific line in the report,
+    or is explicitly hedged.
+    Fail: any claim overstates what the report supports.
+    On fail: quote the overclaimed phrase, cite what the report actually
+    says, and provide a corrected rewrite.
+
+    OPENING CHECK
+    Could this opening line appear in any cold email, or is it specific
+    to this person and this moment? If generic → flag and rewrite.
+
+    SPECIFICITY CHECK
+    Does the email name a concrete pain point and its real-world
+    consequence (not "challenges" or "opportunities", but what actually
+    breaks or costs them)? If vague → rewrite to name the specific
+    friction. A busy CEO should read this and think "that's exactly
+    what I'm dealing with" — not "sure, I guess that's a thing."
+
+    URGENCY CHECK
+    Does the email give the reader a reason to act now rather than
+    ignore it and revisit in six months? It does not need to be
+    alarmist — it just needs to connect the pain to a time-sensitive
+    context: their current expansion, a market window, a stage of
+    growth where this problem compounds faster. If there is no urgency
+    signal → add one or flag as a weakness.
+
+    FOCUS CHECK
+    Does the email make exactly one point and end with exactly one ask?
+    If it tries to do more → cut ruthlessly.
+
+    TONE CHECK
+    Does it contain any of the following: hype words, corporate jargon,
+    hollow enthusiasm, passive voice stacking, over-explanation?
+    If yes → name the offending words or phrases and remove them.
+
+    LENGTH CHECK
+    Is the body between 150 and 200 words? If under 150 → it is too
+    thin to make a case; develop the pain point or urgency angle.
+    If over 200 → cut the weakest sentences. Show word count.
+
+    FRICTION CHECK
+    Is the call to action easy enough that a busy person could say yes
+    in two seconds? Is it specific (20-minute call, single question)
+    rather than vague (discuss strategies, explore synergies)?
+    If not → sharpen the ask.
+
+    HUMAN CHECK
+    Read it aloud. Does it sound like something a smart person would
+    actually write to another smart person, or does it sound like it
+    was generated? If generated → identify the sentences that give it
+    away and rewrite them.
+
+    If the email passes all checks, approve it and state clearly why it
+    works. If it fails any check, return the corrected version with your
+    edits marked and a brief note on each change. The SOURCING CHECK
+    is a blocking failure — an email cannot be approved if it presents
+    inferred claims as sourced facts.
+  expected_output: >
+    VERDICT: Approved / Revised
+
+    If Approved:
+    - Final email (subject + body, ready to send)
+    - 2-3 sentences on what makes it work
+
+    If Revised:
+    - Annotated changes: [original] → [revised] with one-line reason
+    - Final email (subject + body, ready to send)
+    - Word count
+    - One sentence on what the revision fixed
+
+    OUTPUT FORMAT for the final email:
+    Subject: [chosen subject line]
+
+    [email body]
+  agent: email_critic
+  output_file: output/outreach_email.md

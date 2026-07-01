@@ -1,0 +1,103 @@
+icp_and_growth_task:
+  description: >
+    Evaluate this lead against two scoring criteria: icp_fit and
+    growth_indicators. Each criterion is scored 0–20.
+
+    LEAD
+    - Company: {company_name}
+    - Industry: {industry}
+    - Employees: {employee_count}
+    - Location: {location}
+    - Funding stage: {funding_stage}
+    - Notes: {notes}
+
+    icp_fit (0–20): do they resemble the companies we serve best —
+    growth-stage, expansion-minded fintech, professional services,
+    SaaS, or SMEs scaling across markets? Score higher for a tighter
+    profile match.
+
+    growth_indicators (0–20): is there evidence of momentum, traction
+    or ambition that our services would amplify — headcount growth,
+    geographic expansion, product launches, new verticals?
+
+    For each criterion provide the score and a single sentence of evidence.
+  expected_output: >
+    Two scored criteria in this exact format:
+    icp_fit: <score>/20 — <one-sentence rationale>
+    growth_indicators: <score>/20 — <one-sentence rationale>
+  agent: icp_analyst
+
+signals_analysis_task:
+  description: >
+    Evaluate this lead against two scoring criteria: budget_signal and
+    timing_signal. Each criterion is scored 0–20.
+
+    LEAD
+    - Company: {company_name}
+    - Employees: {employee_count}
+    - Revenue: {annual_revenue}
+    - Funding stage: {funding_stage}
+    - Recent signals: {recent_signals}
+    - Notes: {notes}
+
+    budget_signal (0–20): does revenue, funding or size suggest the
+    company can afford a premium growth engagement? Score higher when
+    there is clear evidence of financial capacity.
+
+    timing_signal (0–20): is there anything implying 'now' is the
+    right moment — a recent raise, expansion into a new market, active
+    hiring, a product launch, or a regulatory move?
+
+    For each criterion provide the score and a single sentence of evidence.
+  expected_output: >
+    Two scored criteria in this exact format:
+    budget_signal: <score>/20 — <one-sentence rationale>
+    timing_signal: <score>/20 — <one-sentence rationale>
+  agent: signals_analyst
+
+qualification_score_task:
+  description: >
+    Evaluate this lead and produce a final qualification score.
+
+    LEAD
+    - Company: {company_name}
+    - Contact: {contact_name}, {contact_title}
+    - Industry: {industry}
+    - Website: {website}
+    - Employees: {employee_count}
+    - Revenue: {annual_revenue}
+    - Location: {location}
+    - Funding stage: {funding_stage}
+    - Recent signals: {recent_signals}
+    - Notes: {notes}
+
+    First score the remaining criterion:
+
+    decision_maker_access (0–20): is the contact a founder, C-level,
+    or a strong influencer we can realistically reach? Score higher
+    for direct economic buyers and lower for mid-level contacts with
+    no budget authority.
+
+    Then collect the four scores already produced by the other agents
+    (icp_fit, growth_indicators, budget_signal, timing_signal) and
+    combine them with decision_maker_access to compute total_score
+    (sum of all five, 0–100).
+
+    Set qualified = true ONLY if total_score >= {threshold}.
+    Echo {threshold} back as the threshold value.
+    Keep overall reasoning to 2–4 sharp sentences citing the strongest
+    signals.
+  expected_output: >
+    A structured LeadScore with these exact fields:
+    - icp_fit: score (0-20) and rationale
+    - budget_signal: score (0-20) and rationale
+    - timing_signal: score (0-20) and rationale
+    - decision_maker_access: score (0-20) and rationale
+    - growth_indicators: score (0-20) and rationale
+    - total_score: integer (0-100, sum of the five criteria)
+    - threshold: integer (echoed from input)
+    - qualified: boolean (true if total_score >= threshold)
+    - reasoning: 2-4 sentences citing the strongest positive and
+      negative signals that drove the verdict
+  agent: lead_qualifier
+  output_file: output/qualification_report.md

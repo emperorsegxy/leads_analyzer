@@ -1,0 +1,487 @@
+{
+  "issuer": "3GS Network",
+  "source": "Service Catalogue & Commercial Operating Model (June 2026)",
+  "currency": "GBP",
+  "products": [
+    {
+      "product": "Google My Name™",
+      "business_line": "Growth Visibility",
+      "target_buyer": "Founders, Executives",
+      "price_min": 500,
+      "price_max": 3000,
+      "billing": "project",
+      "revenue_potential": "HIGH",
+      "deliverables": [
+        "Comprehensive Search Audit & SEO recommendations",
+        "Strategic Profile Creation & Authority Content",
+        "Visibility Report & Optimisation Framework"
+      ],
+      "process": [
+        "Audit",
+        "Strategy",
+        "Optimise",
+        "Content"
+      ],
+      "source_pages": [
+        5,
+        6,
+        9
+      ],
+      "delivery": "2-4 Weeks",
+      "trigger": "Poor search presence",
+      "core_value": "Stronger commercial credibility when searched online by partners or clients."
+    },
+    {
+      "product": "Authority Builder™",
+      "business_line": "Growth Visibility",
+      "target_buyer": "Founders, CEOs",
+      "price_min": 1000,
+      "price_max": 5000,
+      "billing": "monthly",
+      "revenue_potential": "VERY HIGH",
+      "deliverables": [
+        "Personal Positioning & Thought Leadership strategy",
+        "Monthly Content Calendar & Authority Framework",
+        "Multichannel Content Creation & Distribution"
+      ],
+      "process": [],
+      "source_pages": [
+        5,
+        6,
+        9
+      ],
+      "trigger": "Need industry visibility",
+      "core_value": "Accelerated market recognition and professional trust through personal positioning."
+    },
+    {
+      "product": "LinkedIn Growth Engine™",
+      "business_line": "Growth Visibility",
+      "target_buyer": "B2B Professionals, Founders",
+      "price_min": 500,
+      "price_max": 2500,
+      "billing": "monthly",
+      "revenue_potential": "VERY HIGH",
+      "deliverables": [
+        "Optimised Profile",
+        "Monthly Content Plan",
+        "Growth Reports"
+      ],
+      "process": [
+        "Profile Audit",
+        "Optimisation",
+        "Content Strategy",
+        "Growth"
+      ],
+      "source_pages": [
+        5,
+        7,
+        9
+      ],
+      "trigger": "Low engagement",
+      "core_value": "More reach, more inbound opportunities — converting your profile into a commercial asset."
+    },
+    {
+      "product": "Content Command Centre™",
+      "business_line": "Growth Visibility",
+      "target_buyer": "SMEs, Startups, Professional Firms",
+      "price_min": 750,
+      "price_max": 4000,
+      "billing": "monthly",
+      "revenue_potential": "VERY HIGH",
+      "deliverables": [
+        "Content Calendar",
+        "Graphics & Assets",
+        "Content Assets"
+      ],
+      "process": [
+        "Strategy",
+        "Production",
+        "Publishing",
+        "Reporting"
+      ],
+      "source_pages": [
+        5,
+        7,
+        9
+      ],
+      "trigger": "No content strategy",
+      "core_value": "Consistent visibility and engagement — a complete content system driving authority and inbound pipeline."
+    },
+    {
+      "product": "Brand Launchpad™",
+      "business_line": "Growth Visibility",
+      "target_buyer": "Startups, SMEs",
+      "price_min": 1500,
+      "price_max": 10000,
+      "billing": "project",
+      "revenue_potential": "LOW",
+      "deliverables": [
+        "Professional Website Design",
+        "High-Conversion Landing Pages",
+        "Digital Analytics Setup",
+        "Search Engine Indexing"
+      ],
+      "process": [],
+      "source_pages": [
+        5,
+        8,
+        9
+      ],
+      "delivery": "2-8 Weeks",
+      "trigger": "Need web presence"
+    },
+    {
+      "product": "Reputation Shield™",
+      "business_line": "Growth Visibility",
+      "target_buyer": "Individuals, Brands (Businesses & Public Figures)",
+      "price_min": 2000,
+      "price_max": 15000,
+      "billing": "ongoing",
+      "revenue_potential": "HIGH",
+      "deliverables": [
+        "Comprehensive Reputation Report",
+        "Digital Visibility Strategy",
+        "Crisis Mitigation Framework",
+        "Brand Sentiment Monitoring"
+      ],
+      "process": [],
+      "source_pages": [
+        5,
+        8,
+        9
+      ],
+      "trigger": "Negative visibility"
+    },
+    {
+      "product": "Creator Connect™",
+      "business_line": "Growth Visibility",
+      "target_buyer": "Consumer Brands",
+      "price_min": 1500,
+      "price_max": 20000,
+      "billing": "campaign",
+      "revenue_potential": "MEDIUM",
+      "deliverables": [
+        "Strategic Creator Sourcing",
+        "Campaign Management",
+        "Performance Analysis Report",
+        "Audience Awareness Metrics"
+      ],
+      "process": [],
+      "source_pages": [
+        5,
+        8,
+        9
+      ],
+      "trigger": "Need awareness"
+    },
+    {
+      "product": "Prospect Intelligence™",
+      "business_line": "Commercial Intelligence",
+      "target_buyer": "Fintechs, PSPs, SaaS, B2B Firms",
+      "price_min": 1000,
+      "price_max": 10000,
+      "billing": "project",
+      "revenue_potential": "VERY HIGH",
+      "deliverables": [
+        "Comprehensive Lead Database",
+        "Opportunity & Market Reports",
+        "Strategic Outreach Assets"
+      ],
+      "process": [
+        "ICP Definition",
+        "Research",
+        "Qualification",
+        "Delivery"
+      ],
+      "source_pages": [
+        10,
+        11,
+        13
+      ],
+      "delivery": "1-4 Weeks",
+      "core_value": "Qualified Commercial Opportunities",
+      "pricing_note": "Available as one-off project or subscription"
+    },
+    {
+      "product": "Market Mapper™",
+      "business_line": "Commercial Intelligence",
+      "target_buyer": "Expanding Companies",
+      "price_min": 2500,
+      "price_max": 15000,
+      "billing": "project",
+      "revenue_potential": "MEDIUM",
+      "deliverables": [
+        "Deep market entry intelligence and reporting",
+        "Identifies regulatory and ecosystem barriers"
+      ],
+      "process": [],
+      "source_pages": [
+        10,
+        12,
+        13
+      ],
+      "delivery": "2-6 Weeks",
+      "core_value": "Market entry intelligence"
+    },
+    {
+      "product": "Competitor Radar™",
+      "business_line": "Commercial Intelligence",
+      "target_buyer": "Established Businesses (SMEs, Scale-ups)",
+      "price_min": 1500,
+      "price_max": 7500,
+      "billing": "monthly",
+      "revenue_potential": "HIGH",
+      "deliverables": [
+        "Continuous monitoring & benchmarking",
+        "Strategic positioning and threat assessment"
+      ],
+      "process": [],
+      "source_pages": [
+        10,
+        12,
+        13
+      ],
+      "core_value": "Competitor monitoring and benchmarking"
+    },
+    {
+      "product": "Partner Finder™",
+      "business_line": "Commercial Intelligence",
+      "target_buyer": "Growth Companies (Fintechs, Corporates)",
+      "price_min": 2500,
+      "price_max": 10000,
+      "billing": "project",
+      "revenue_potential": "MEDIUM",
+      "deliverables": [
+        "Criteria definition & research-led sourcing",
+        "Warm introduction strategy for strategic fit"
+      ],
+      "process": [],
+      "source_pages": [
+        10,
+        12,
+        13
+      ],
+      "delivery": "2-6 Weeks",
+      "core_value": "Strategic partner identification"
+    },
+    {
+      "product": "Customer Discovery Lab™",
+      "business_line": "Commercial Intelligence",
+      "target_buyer": "New Ventures (Startups)",
+      "price_min": 1500,
+      "price_max": 7500,
+      "billing": "project",
+      "revenue_potential": "MEDIUM",
+      "deliverables": [
+        "Detailed customer profiling and segmentation",
+        "Validation of ICP and market-fit assumptions"
+      ],
+      "process": [],
+      "source_pages": [
+        10,
+        12,
+        13
+      ],
+      "delivery": "2-4 Weeks",
+      "core_value": "Customer profiling and segmentation"
+    },
+    {
+      "product": "Expansion Blueprint™",
+      "business_line": "Commercial Intelligence",
+      "target_buyer": "International Businesses (Corporates)",
+      "price_min": 5000,
+      "price_max": 25000,
+      "billing": "project",
+      "revenue_potential": "LOW",
+      "deliverables": [
+        "End-to-end international expansion planning",
+        "Operational, legal, and commercial roadmap"
+      ],
+      "process": [],
+      "source_pages": [
+        10,
+        12,
+        13
+      ],
+      "delivery": "4-12 Weeks",
+      "core_value": "International expansion planning"
+    },
+    {
+      "product": "Commercial Due Diligence™",
+      "business_line": "Commercial Intelligence",
+      "target_buyer": "Investors, Corporates",
+      "price_min": 3000,
+      "price_max": 20000,
+      "billing": "project",
+      "revenue_potential": "MEDIUM",
+      "deliverables": [
+        "In-depth market and partner assessment",
+        "Risk identification and commercial validation"
+      ],
+      "process": [],
+      "source_pages": [
+        10,
+        12,
+        13
+      ],
+      "delivery": "2-8 Weeks",
+      "core_value": "Market and partner assessment"
+    },
+    {
+      "product": "Fintech Market Access™",
+      "business_line": "Commercial Intelligence",
+      "target_buyer": "PSPs, Fintechs, Remittance Operators",
+      "price_min": 5000,
+      "price_max": 25000,
+      "billing": "project",
+      "revenue_potential": "HIGH",
+      "deliverables": [
+        "Market Access Blueprint",
+        "Banking Partner Maps",
+        "Ecosystem Intelligence"
+      ],
+      "process": [
+        "Assessment",
+        "Partner Mapping",
+        "Intro Support"
+      ],
+      "source_pages": [
+        10,
+        11,
+        13
+      ],
+      "delivery": "4-12 Weeks",
+      "core_value": "Faster Entry & Reduced Risk",
+      "flagship": true,
+      "pricing_note": "Scoped as Entering Africa / Entering UK"
+    },
+    {
+      "product": "Growth Partner™",
+      "business_line": "Commercial Growth Partnership",
+      "target_buyer": "SMEs, Fintechs",
+      "price_min": 2000,
+      "price_max": 10000,
+      "billing": "monthly",
+      "revenue_potential": "VERY HIGH",
+      "deliverables": [
+        "Outsourced business development and execution",
+        "Full-cycle commercial development support",
+        "Strategic partnership and merchant acquisition"
+      ],
+      "process": [
+        "Strategy",
+        "Execution",
+        "Reporting"
+      ],
+      "source_pages": [
+        14,
+        15,
+        16
+      ],
+      "core_value": "Outsourced business development & commercial execution"
+    },
+    {
+      "product": "Market Entry Partner™",
+      "business_line": "Commercial Growth Partnership",
+      "target_buyer": "International Cos",
+      "price_min": 5000,
+      "price_max": 25000,
+      "billing": "project",
+      "revenue_potential": "MEDIUM",
+      "deliverables": [],
+      "process": [],
+      "source_pages": [
+        14,
+        16
+      ],
+      "delivery": "1-6 Months",
+      "core_value": "Local ecosystem expertise and expansion support"
+    },
+    {
+      "product": "Partnership Accelerator™",
+      "business_line": "Commercial Growth Partnership",
+      "target_buyer": "Fintechs (Growth Cos)",
+      "price_min": 2500,
+      "price_max": 15000,
+      "billing": "project",
+      "revenue_potential": "HIGH",
+      "deliverables": [],
+      "process": [],
+      "source_pages": [
+        14,
+        16
+      ],
+      "delivery": "1-3 Months",
+      "core_value": "Strategic partnership identification and development"
+    },
+    {
+      "product": "Revenue Engine™",
+      "business_line": "Commercial Growth Partnership",
+      "target_buyer": "B2B Companies",
+      "price_min": 2000,
+      "price_max": 10000,
+      "billing": "monthly",
+      "revenue_potential": "VERY HIGH",
+      "deliverables": [],
+      "process": [],
+      "source_pages": [
+        14,
+        16
+      ],
+      "core_value": "High-performance sales pipeline generation"
+    },
+    {
+      "product": "Merchant Growth Program™",
+      "business_line": "Commercial Growth Partnership",
+      "target_buyer": "PSPs, Fintechs",
+      "price_min": 5000,
+      "price_max": 25000,
+      "billing": "ongoing",
+      "revenue_potential": "VERY HIGH",
+      "deliverables": [],
+      "process": [],
+      "source_pages": [
+        14,
+        16
+      ],
+      "core_value": "Specialist payments expertise for merchant acquisition"
+    },
+    {
+      "product": "Investor Readiness Program™",
+      "business_line": "Commercial Growth Partnership",
+      "target_buyer": "Startups",
+      "price_min": 2500,
+      "price_max": 15000,
+      "billing": "project",
+      "revenue_potential": "LOW",
+      "deliverables": [],
+      "process": [],
+      "source_pages": [
+        14,
+        16
+      ],
+      "delivery": "4-8 Weeks",
+      "core_value": "Fundraising preparation and commercial validation"
+    },
+    {
+      "product": "Fractional CGO™",
+      "business_line": "Commercial Growth Partnership",
+      "target_buyer": "Scale-ups (Scaling Businesses)",
+      "price_min": 3000,
+      "price_max": 15000,
+      "billing": "monthly",
+      "revenue_potential": "VERY HIGH",
+      "deliverables": [
+        "Growth Strategy",
+        "Executive Reports"
+      ],
+      "process": [],
+      "source_pages": [
+        14,
+        15,
+        16
+      ],
+      "core_value": "Executive-level commercial leadership and strategy"
+    }
+  ]
+}

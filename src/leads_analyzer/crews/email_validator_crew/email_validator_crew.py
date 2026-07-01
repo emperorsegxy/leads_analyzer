@@ -1,0 +1,85 @@
+from pydantic import BaseModel
+from crewai import Agent, Crew, Process, Task
+from crewai.agents.agent_builder.base_agent import BaseAgent
+from crewai.project import CrewBase, agent, crew, task
+
+
+class CriteriaCheck(BaseModel):
+    verdict: str   # "pass" or "fail"
+    score: int     # 1-10
+    evidence: str
+    feedback: str  # empty string if passed
+
+
+class ValidationResult(BaseModel):
+    iteration: int                     # 1-5, tracked by the flow
+    verdict: str                       # "passed" | "failed" | "max_iterations_reached"
+    warm: CriteriaCheck
+    genuinely_human: CriteriaCheck
+    kind: CriteriaCheck
+    brief: CriteriaCheck
+    on_business: CriteriaCheck
+    specific: CriteriaCheck
+    urgent: CriteriaCheck
+    style: CriteriaCheck
+    positive_notes: list[str]
+    blocking_issues: list[str]         # empty if passed
+    rewrite_direction: str             # empty if passed or max iterations reached
+    residual_issues: list[str]         # populated only when max_iterations_reached
+
+    @property
+    def passed(self) -> bool:
+        return self.verdict == "passed"
+
+    @property
+    def should_retry(self) -> bool:
+        """True when the email failed but iterations remain. Used by the flow."""
+        return self.verdict == "failed" and self.iteration < 5
+
+
+@CrewBase
+class EmailValidatorCrew:
+    """Outreach Email Validator Crew"""
+
+    agents: list[BaseAgent]
+    tasks: list[Task]
+
+    agents_config = "config/agents.yaml"
+    tasks_config = "config/tasks.yaml"
+
+    @agent
+    def criteria_checker(self) -> Agent:
+        return Agent(
+            config=self.agents_config["criteria_checker"],  # type: ignore[index]
+            verbose=True,
+        )
+
+    @agent
+    def validation_judge(self) -> Agent:
+        return Agent(
+            config=self.agents_config["validation_judge"],  # type: ignore[index]
+            verbose=True,
+        )
+
+    @task
+    def criteria_check_task(self) -> Task:
+        return Task(
+            config=self.tasks_config["criteria_check_task"],  # type: ignore[index]
+        )
+
+    @task
+    def validation_verdict_task(self) -> Task:
+        return Task(
+            config=self.tasks_config["validation_verdict_task"],  # type: ignore[index]
+            output_pydantic=ValidationResult,
+        )
+
+    @crew
+    def crew(self) -> Crew:
+        """Creates the Email Validator Crew"""
+        return Crew(
+            agents=self.agents,
+            tasks=self.tasks,
+            process=Process.sequential,
+            verbose=True,
+        )

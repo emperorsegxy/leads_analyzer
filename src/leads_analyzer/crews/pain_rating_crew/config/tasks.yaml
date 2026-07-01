@@ -1,0 +1,158 @@
+pain_severity_task:
+  description: >
+    Rate each pain point below on how severely and urgently it is
+    affecting {company_name} right now. You are scoring from the
+    buyer's perspective only — set aside what we sell entirely.
+
+    COMPANY CONTEXT
+    - Company: {company_name}
+    - Industry: {industry}
+    - Employees: {employee_count}
+    - Revenue: {annual_revenue}
+    - Funding stage: {funding_stage}
+    - Buyer context: {buyer_context}
+    - Primary trigger: {primary_trigger}
+
+    PAIN POINTS TO RATE
+    Operational: {operational_pain_points}
+    Strategic: {strategic_pain_points}
+
+    SCORING CRITERIA — rate each pain on three dimensions (each 1–10):
+
+    severity (1–10): how damaging is this pain to their business right
+    now? 1 = a minor nuisance, 10 = a bleeding artery threatening the
+    company's growth or survival.
+
+    urgency (1–10): how pressing is the timeline? 1 = something they
+    will get to eventually, 10 = a decision being forced this quarter
+    by a trigger, deadline, or competitive event.
+
+    cost_of_inaction (1–10): what happens if they ignore this for six
+    months? 1 = nothing much changes, 10 = the problem compounds and
+    the cost of delay is severe — lost revenue, regulatory exposure,
+    team attrition, competitive disadvantage.
+
+    Compute buyer_impact_score = average of the three dimensions
+    (round to one decimal).
+
+    Ground every score in a specific observation from the buyer's
+    profile above. Do not score generically.
+  expected_output: >
+    A rated list covering every operational and strategic pain point.
+    For each pain:
+    - pain: the description (copied exactly from input)
+    - category: operational or strategic
+    - severity: X/10 — one-sentence evidence
+    - urgency: X/10 — one-sentence evidence
+    - cost_of_inaction: X/10 — one-sentence evidence
+    - buyer_impact_score: X.X/10
+
+    Order by buyer_impact_score descending.
+  agent: pain_severity_analyst
+
+service_opportunity_task:
+  description: >
+    Rate each pain point below on how well our service catalogue can
+    address it for {company_name}. You are scoring from our perspective —
+    what can we actually deliver, how fast, and how well?
+
+    COMPANY CONTEXT
+    - Company: {company_name}
+    - Industry: {industry}
+    - Revenue: {annual_revenue}
+    - Funding stage: {funding_stage}
+
+    PAIN POINTS TO RATE
+    Operational: {operational_pain_points}
+    Strategic: {strategic_pain_points}
+
+    OUR SERVICE CATALOGUE
+    {service_catalogue}
+
+    SCORING CRITERIA — rate each pain on three dimensions (each 1–10):
+
+    service_fit (1–10): do we have a service in our catalogue that
+    directly addresses this pain? 1 = nothing relevant, 10 = a service
+    built precisely for this problem type, proven with similar clients.
+
+    addressability (1–10): given the company's stage, size, and context,
+    can we realistically deliver meaningful relief within 90 days? Score
+    lower if the buyer lacks the maturity, internal resource, or budget
+    signals to absorb and benefit from our service right now.
+
+    competitive_advantage (1–10): how much better are we than the
+    alternatives they have access to — internal fixes, cheaper tools,
+    generalist consultants? 1 = easily substituted, 10 = we have a
+    clear, defensible edge and they would feel the difference immediately.
+
+    Compute service_opportunity_score = average of the three dimensions
+    (round to one decimal).
+
+    Name the specific service(s) from our catalogue that map to each
+    pain. If nothing maps, say so explicitly.
+  expected_output: >
+    A rated list covering every operational and strategic pain point.
+    For each pain:
+    - pain: the description (copied exactly from input)
+    - category: operational or strategic
+    - matching_services: list of service names from our catalogue (or
+      "none" if nothing maps)
+    - service_fit: X/10 — one-sentence rationale
+    - addressability: X/10 — one-sentence rationale
+    - competitive_advantage: X/10 — one-sentence rationale
+    - service_opportunity_score: X.X/10
+
+    Order by service_opportunity_score descending.
+  agent: service_opportunity_analyst
+
+pain_priority_task:
+  description: >
+    You have two sets of scores for every pain point identified for
+    {company_name}: buyer_impact_score (how badly it hurts them) and
+    service_opportunity_score (how well we can address it). Your job
+    is to combine them into a single priority map and make a clear
+    recommendation on which pain to lead with.
+
+    SCORING
+    Compute priority_score for each pain as:
+      priority_score = (buyer_impact_score * 0.55) + (service_opportunity_score * 0.45)
+
+    The buyer weight is slightly higher because a pain that does not
+    genuinely hurt them will never create urgency, regardless of how
+    well we can solve it. But a high-severity pain we cannot credibly
+    address is a conversation we will lose.
+
+    LEAD PAIN SELECTION
+    The lead pain is not automatically the highest priority_score.
+    Before confirming, check:
+    - Is there a clear service match (matching_services not empty)?
+    - Is urgency >= 7? A high-severity but low-urgency pain rarely
+      converts in a first conversation.
+    - Would naming this pain make a {contact_title} at a company like
+      this stop and engage, or does it feel too abstract?
+
+    If the top scorer fails any of these checks, explain why and select
+    the next best candidate. Document the reasoning.
+
+    PAINS TO DEFER
+    Identify pains that score high on buyer_impact but low on
+    service_opportunity — these are real problems we are not positioned
+    to solve. Flag them as defer: we should acknowledge them in
+    conversation but not try to own them. Attempting to pitch against
+    a pain we cannot credibly address destroys trust faster than
+    ignoring it.
+  expected_output: >
+    A complete PainPriorityMap with:
+    - ranked_pain_points: all pains ordered by priority_score, each
+      showing pain description, category, buyer_impact_score,
+      service_opportunity_score, priority_score, and matching_services
+    - lead_pain: the single pain to open with, including all scores
+      and matching services
+    - lead_pain_reasoning: 2-4 sentences explaining why this pain wins
+      the opening — grounded in specific signals from this lead
+    - pains_to_defer: pains with high buyer impact but poor service
+      fit, each with a one-line note on how to handle them in conversation
+    - strategic_note: 1-2 sentences on the overall pattern across this
+      lead's pain landscape and what it tells us about their buying moment
+  agent: priority_strategist
+  output_file: output/pain_priority_map.md

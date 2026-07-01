@@ -1,0 +1,85 @@
+from pydantic import BaseModel
+from crewai import Agent, Crew, Process, Task
+from crewai.agents.agent_builder.base_agent import BaseAgent
+from crewai.project import CrewBase, agent, crew, task
+from crewai_tools import SerperDevTool, ScrapeWebsiteTool
+
+
+class RecentSignals(BaseModel):
+    recent_signals: str
+
+
+@CrewBase
+class ResearchCrew:
+    """Company Research Crew"""
+
+    agents: list[BaseAgent]
+    tasks: list[Task]
+
+    agents_config = "config/agents.yaml"
+    tasks_config = "config/tasks.yaml"
+
+    @agent
+    def lead_researcher(self) -> Agent:
+        return Agent(
+            config=self.agents_config["lead_researcher"],  # type: ignore[index]
+            tools=[SerperDevTool(), ScrapeWebsiteTool()],
+            verbose=True,
+        )
+
+    @agent
+    def financial_analyst(self) -> Agent:
+        return Agent(
+            config=self.agents_config["financial_analyst"],  # type: ignore[index]
+            tools=[SerperDevTool(), ScrapeWebsiteTool()],
+            verbose=True,
+        )
+
+    @agent
+    def services_analyst(self) -> Agent:
+        return Agent(
+            config=self.agents_config["services_analyst"],  # type: ignore[index]
+            tools=[SerperDevTool(), ScrapeWebsiteTool()],
+            verbose=True,
+        )
+
+    @task
+    def company_profile_task(self) -> Task:
+        return Task(
+            config=self.tasks_config["company_profile_task"],  # type: ignore[index]
+        )
+
+    @task
+    def financial_research_task(self) -> Task:
+        return Task(
+            config=self.tasks_config["financial_research_task"],  # type: ignore[index]
+        )
+
+    @task
+    def services_research_task(self) -> Task:
+        return Task(
+            config=self.tasks_config["services_research_task"],  # type: ignore[index]
+        )
+
+    @task
+    def research_report_task(self) -> Task:
+        return Task(
+            config=self.tasks_config["research_report_task"],  # type: ignore[index]
+        )
+
+    @task
+    def recent_signals_task(self) -> Task:
+        return Task(
+            config=self.tasks_config["recent_signals_task"],  # type: ignore[index]
+            output_pydantic=RecentSignals,
+        )
+
+    @crew
+    def crew(self) -> Crew:
+        """Creates the Research Crew"""
+        return Crew(
+            agents=self.agents,
+            tasks=self.tasks,
+            process=Process.sequential,
+            verbose=True,
+        )

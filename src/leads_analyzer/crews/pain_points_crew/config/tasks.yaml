@@ -1,0 +1,125 @@
+buyer_context_task:
+  description: >
+    Build a buyer context profile for the contact and company below.
+    Your job is to reconstruct their world, not describe the company
+    from the outside. Think: what does this person's week look like?
+    What are they measured on? What decisions are they accountable for?
+    What would make their quarter a success or a failure?
+
+    LEAD
+    - Company: {company_name}
+    - Industry: {industry}
+    - Employees: {employee_count}
+    - Revenue: {annual_revenue}
+    - Location: {location}
+    - Funding stage: {funding_stage}
+    - Contact: {contact_name}, {contact_title}
+    - Recent signals: {recent_signals}
+    - Notes: {notes}
+
+    Produce:
+    1. A 3-5 sentence portrait of what life looks like from this buyer's
+       chair right now — their role pressures, what they own, and what
+       they are being pushed to deliver.
+    2. The 3 KPIs or outcomes they are most likely measured against.
+    3. The emotional undercurrent: are they firefighting, growth-hungry,
+       under board pressure, cautious, or something else?
+  expected_output: >
+    A buyer context block with three clearly labelled sections:
+    - Buyer Portrait (3-5 sentences in second person, "you are...")
+    - Key KPIs (bulleted list of 3 metrics or outcomes)
+    - Emotional Mode (1-2 sentences on their likely mindset and urgency)
+  agent: buyer_persona_analyst
+
+operational_pain_task:
+  description: >
+    Identify the operational and process-level pain points {company_name}
+    is most likely experiencing right now, given everything we know about
+    them. Be specific — avoid generic statements like "scaling is hard."
+    Name the actual friction: which handoffs break, which processes slow
+    teams down, which tools or gaps cause repeated fire drills.
+
+    LEAD
+    - Company: {company_name}
+    - Industry: {industry}
+    - Employees: {employee_count}
+    - Revenue: {annual_revenue}
+    - Funding stage: {funding_stage}
+    - Recent signals: {recent_signals}
+    - Notes: {notes}
+
+    For each pain point identify:
+    - What the pain is (concrete, specific)
+    - Why it exists at this company's stage and size
+    - The consequence if it goes unaddressed (cost, delay, lost revenue,
+      team strain)
+    - Urgency: high / medium / low
+  expected_output: >
+    A list of 3-5 operational pain points. For each:
+    - Pain: one sharp sentence naming the specific friction
+    - Root cause: one sentence on why it exists now
+    - Consequence: one sentence on what it costs them
+    - Urgency: high / medium / low
+  agent: operational_pain_analyst
+
+strategic_pain_task:
+  description: >
+    Identify the strategic, market-level, and competitive challenges
+    that {company_name} is navigating. These are the boardroom-level
+    problems — the growth bets they are making, the threats closing in,
+    the market shifts forcing hard decisions.
+
+    LEAD
+    - Company: {company_name}
+    - Industry: {industry}
+    - Employees: {employee_count}
+    - Revenue: {annual_revenue}
+    - Location: {location}
+    - Funding stage: {funding_stage}
+    - Recent signals: {recent_signals}
+    - Notes: {notes}
+
+    For each strategic challenge identify:
+    - What the challenge is at a business level
+    - The external driver (market, competitive, regulatory, economic)
+    - The internal gap that makes it hard to respond
+    - Urgency: high / medium / low
+  expected_output: >
+    A list of 2-4 strategic pain points. For each:
+    - Challenge: one sharp sentence on the strategic problem
+    - Driver: one sentence on the external force creating it
+    - Internal gap: one sentence on why they struggle to respond
+    - Urgency: high / medium / low
+  agent: strategic_pain_analyst
+
+pain_points_synthesis_task:
+  description: >
+    Synthesise the buyer context, operational pains, and strategic
+    challenges into a complete B2B Buyer Pain Profile for {company_name}.
+
+    Do not introduce new claims. Compile and sharpen what the other
+    agents found. Identify the single most urgent pain — the one most
+    likely to make this buyer pick up the phone or reply to an email
+    today. Then craft a messaging angle and a set of discovery questions
+    that would open that pain up in a first conversation.
+
+    The profile should read as if written for a salesperson about to
+    walk into a first call. It should help them speak the buyer's
+    language, reference their world, and ask the questions that unlock
+    the conversation.
+  expected_output: >
+    A structured BuyerPainProfile with these sections:
+    - buyer_context: the buyer portrait and emotional mode (synthesised
+      from buyer_context_task)
+    - operational_pain_points: list of pain points, each with description,
+      urgency (high/medium/low), and consequence
+    - strategic_pain_points: list of pain points, each with description,
+      urgency (high/medium/low), and driver
+    - primary_trigger: the single most urgent pain likely to drive buying
+      intent right now, in 1-2 sentences
+    - messaging_angle: how to frame our value in the language of their
+      world, in 2-3 sentences
+    - discovery_questions: 4-6 open questions to validate and deepen
+      these pain points in a first conversation
+  agent: buyer_persona_analyst
+  output_file: output/pain_points_report.md

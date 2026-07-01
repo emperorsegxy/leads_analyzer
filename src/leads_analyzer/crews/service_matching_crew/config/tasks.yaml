@@ -1,0 +1,126 @@
+catalogue_mapping_task:
+  description: >
+    Read the pain profile below and scan our service catalogue. Your job
+    is to identify every service that has a legitimate connection to at
+    least one of the buyer's pain points. Do not filter yet — that comes
+    next. Do not invent connections that are not there.
+
+    BUYER PAIN PROFILE
+    - Company: {company_name}
+    - Industry: {industry}
+    - Primary trigger: {primary_trigger}
+    - Operational pain points: {operational_pain_points}
+    - Strategic pain points: {strategic_pain_points}
+
+    OUR SERVICE CATALOGUE
+    {service_catalogue}
+
+    For each service that maps to a pain:
+    - Name the service
+    - Name the specific pain(s) it addresses from the profile above
+    - Explain in one sentence why the connection is genuine — not
+      superficial, not forced
+    - Flag services where the connection is weak or speculative
+
+    Also list any services you are explicitly excluding and why — this
+    shows your reasoning is honest, not just additive.
+  expected_output: >
+    Two sections:
+    MAPPED SERVICES — a list where each entry shows:
+    - Service name
+    - Pain(s) addressed (named from the profile)
+    - Connection rationale (one sentence)
+
+    EXCLUDED SERVICES — a list of services not mapped, with a one-line
+    reason for each exclusion.
+  agent: catalogue_analyst
+
+fit_scoring_task:
+  description: >
+    Take the mapped services from the previous task and score each one
+    on two dimensions for {company_name}. Be direct and be honest — your
+    scores will determine what gets recommended.
+
+    BUYER CONTEXT
+    - Company: {company_name}
+    - Industry: {industry}
+    - Revenue: {annual_revenue}
+    - Funding stage: {funding_stage}
+    - Employees: {employee_count}
+    - Primary trigger: {primary_trigger}
+    - Buyer context: {buyer_context}
+
+    SCORING DIMENSIONS (each 1–10):
+    fit_score — how well does this service match the company's profile,
+    stage, and readiness? Does the buyer have the internal maturity,
+    budget signals, and operational context to actually use this service
+    well right now?
+
+    impact_score — if they buy and implement this service, how directly
+    and significantly does it address their most urgent pain? Would they
+    feel it within a quarter?
+
+    Rank the list by (fit_score + impact_score) descending.
+    Cut anything where either score is below 4 — those are false fits.
+  expected_output: >
+    A ranked list of scored services. For each:
+    - Service name
+    - fit_score: X/10 — one-sentence rationale
+    - impact_score: X/10 — one-sentence rationale
+    - combined_score: X/20
+    - Keep or Cut: decision with one-line reasoning
+
+    End with a SHORTLIST of the top 3 services that survived the cut,
+    ordered by combined score.
+  agent: fit_scorer
+
+service_recommendation_task:
+  description: >
+    You have the scored shortlist. Now make the call.
+
+    FULL LEAD CONTEXT
+    - Company: {company_name}
+    - Contact: {contact_name}, {contact_title}
+    - Industry: {industry}
+    - Primary trigger: {primary_trigger}
+    - Messaging angle: {messaging_angle}
+    - Buyer context: {buyer_context}
+
+    Your job:
+    1. Pick the single headline service — the one to lead with in the
+       first conversation. It must be the sharpest nexus between their
+       most urgent pain and our highest-fit, highest-impact service.
+       If two services are close, pick the one that earns the meeting
+       fastest, not the biggest deal.
+
+    2. Keep the shortlist to a maximum of 3 services total (including
+       the headline). These are the services worth mentioning if the
+       buyer steers the conversation themselves — not services to be
+       pitched proactively.
+
+    3. Write the lead-with pitch: one or two sentences a salesperson
+       could open with that reference the buyer's world, name their
+       pain, and position our headline service as the answer. It should
+       feel like it was written specifically for this person, because
+       it was.
+
+    4. List any services to avoid pitching to this lead, with a blunt
+       one-line reason for each. Honesty here prevents wasted calls.
+
+    5. Write the recommendation reasoning: 3-5 sentences explaining
+       why the headline service is the right choice, grounded in the
+       specific signals from this lead's profile.
+  expected_output: >
+    A structured ServiceRecommendation with:
+    - headline_service: the single service to lead with, including
+      the pain it addresses and why it wins the opening
+    - shortlist: up to 3 services (including headline) with pain
+      addressed, fit_score, impact_score, and rationale
+    - lead_with_pitch: 1-2 sentences, ready to use, buyer's-world
+      language, no jargon
+    - services_to_avoid: list of services not to pitch, each with
+      a blunt one-line reason
+    - recommendation_reasoning: 3-5 sentences grounded in specific
+      lead signals
+  agent: solutions_consultant
+  output_file: output/service_recommendation.md
