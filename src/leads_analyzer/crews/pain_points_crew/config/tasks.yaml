@@ -54,12 +54,23 @@ operational_pain_task:
     - The consequence if it goes unaddressed (cost, delay, lost revenue,
       team strain)
     - Urgency: high / medium / low
+    - Evidence type — be honest:
+        observed: directly evidenced by a named public signal (press
+          release, job posting, news item, product launch, funding
+          announcement). Name the exact signal.
+        inferred: logically derived from observed signals but not
+          directly stated anywhere. Describe what you inferred from
+          and why the inference is reasonable.
+      If you cannot name a specific public signal, it is inferred —
+      do not mark something as observed just because it sounds plausible.
   expected_output: >
     A list of 3-5 operational pain points. For each:
     - Pain: one sharp sentence naming the specific friction
     - Root cause: one sentence on why it exists now
     - Consequence: one sentence on what it costs them
     - Urgency: high / medium / low
+    - Evidence type: observed | inferred
+    - Source signal: [exact signal name] | inferred from [X]
   agent: operational_pain_analyst
 
 strategic_pain_task:
@@ -84,12 +95,22 @@ strategic_pain_task:
     - The external driver (market, competitive, regulatory, economic)
     - The internal gap that makes it hard to respond
     - Urgency: high / medium / low
+    - Evidence type — be honest:
+        observed: directly evidenced by a named public signal (press
+          release, news item, regulatory filing, funding announcement,
+          executive statement). Name the exact signal.
+        inferred: logically derived from observed signals but not
+          directly stated. Describe what you inferred from and why
+          the inference holds.
+      If you cannot name a specific public signal, it is inferred.
   expected_output: >
     A list of 2-4 strategic pain points. For each:
     - Challenge: one sharp sentence on the strategic problem
     - Driver: one sentence on the external force creating it
     - Internal gap: one sentence on why they struggle to respond
     - Urgency: high / medium / low
+    - Evidence type: observed | inferred
+    - Source signal: [exact signal name] | inferred from [X]
   agent: strategic_pain_analyst
 
 pain_points_synthesis_task:
@@ -112,9 +133,11 @@ pain_points_synthesis_task:
     - buyer_context: the buyer portrait and emotional mode (synthesised
       from buyer_context_task)
     - operational_pain_points: list of pain points, each with description,
-      urgency (high/medium/low), and consequence
+      urgency (high/medium/low), consequence, evidence_type (observed|inferred),
+      and source_signal
     - strategic_pain_points: list of pain points, each with description,
-      urgency (high/medium/low), and driver
+      urgency (high/medium/low), driver, evidence_type (observed|inferred),
+      and source_signal
     - primary_trigger: the single most urgent pain likely to drive buying
       intent right now, in 1-2 sentences
     - messaging_angle: how to frame our value in the language of their

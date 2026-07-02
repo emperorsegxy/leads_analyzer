@@ -73,6 +73,29 @@ email_draft_task:
     not in here must be hedged or omitted):
     {research_report}
 
+    PROVENANCE RULE — non-negotiable:
+    Every pain point in the lead context carries an evidence tag:
+      [evidence: observed — <signal>] or [evidence: inferred — <reasoning>]
+
+    You must write differently depending on the tag:
+    - observed → state it as fact. The signal is public and named.
+      Example: "Since your Cameroon launch..." / "Your $40M raise..."
+    - inferred → do NOT state it as fact. Frame it as a hypothesis
+      or question. This is not weakness — it is the only honest move,
+      and it invites confirmation rather than giving a reason to dismiss.
+
+    INFERRED FRAMING EXAMPLES:
+    ✗ Asserting: "Your teams manage separate supplier contracts per market
+      with no shared integration layer."
+    ✓ Questioning: "With three markets running in parallel, are your
+      engineers rebuilding supplier integrations from scratch for each one?"
+    ✓ Hypothesising: "Expanding simultaneously into Cameroon, Senegal, and
+      the UK typically means managing separate supplier contracts and data
+      pipelines per market — is that friction showing up in your timelines?"
+
+    A wrong bold claim gets the email deleted. A precise question that
+    names the exact problem gets a reply.
+
     EMAIL RULES — these are not suggestions:
     - 150–200 words in the body (subject line does not count)
     - No bullet points

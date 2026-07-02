@@ -1,10 +1,10 @@
 criteria_check_task:
   description: >
-    Evaluate the email below against five quality criteria. For each
+    Evaluate the email below against nine quality criteria. For each
     criterion, identify the specific line or pattern that determined
     your verdict — do not give general impressions.
 
-    EMAIL UNDER REVIEW (iteration {iteration} of 5)
+    EMAIL UNDER REVIEW (iteration {iteration} of 10)
     ---
     Subject: {email_subject}
 
@@ -13,6 +13,24 @@ criteria_check_task:
     WORD COUNT: {word_count}
 
     CONTACT: {contact_name}, {contact_title} at {company_name}
+
+    RESEARCH DATA (use this as the ground truth for the TRACEABLE check)
+    ---
+    RESEARCH REPORT:
+    {research_report}
+
+    RECENT SIGNALS:
+    {recent_signals}
+
+    BUYER CONTEXT:
+    {buyer_context}
+
+    PRIMARY TRIGGER:
+    {primary_trigger}
+
+    LEAD PAIN:
+    {lead_pain}
+    ---
 
     CRITERIA — evaluate each one independently:
 
@@ -97,6 +115,28 @@ criteria_check_task:
     Fail: one or more appear — name every offending word or phrase
     and provide a direct replacement for each.
 
+    9. TRACEABLE
+    Cross-reference every factual claim in the email against the
+    RESEARCH DATA provided above. Apply two distinct standards:
+
+    OBSERVED claims (stated as facts):
+    Must trace to a specific named public signal in the research data.
+    If an assertion is stated as fact but the only support is an
+    inference or assumption, it fails — regardless of whether it is
+    probably true.
+
+    INFERRED claims (framed as hypotheses or questions):
+    Must be framed with hedging language ("I imagine...", "are you
+    finding that...", "typically this means...", "based on your
+    expansion into..."). If an inferred pain is stated as a bare
+    assertion — "your team does X", "you have no Y" — it fails even
+    if the inference is reasonable.
+
+    Pass: every bare assertion traces to a named public signal; every
+    inferred claim is explicitly framed as a hypothesis or question.
+    Fail: quote each failing claim, state whether it is an unsourced
+    assertion or an unhedged inference, and specify the fix.
+
     For each criterion provide:
     - verdict: pass or fail
     - score: 1-10
@@ -104,7 +144,7 @@ criteria_check_task:
       determined the verdict
     - feedback: if failed, one specific instruction on what to change
   expected_output: >
-    Seven criteria blocks in this format:
+    Nine criteria blocks in this format:
 
     WARM
     Verdict: pass / fail
@@ -153,28 +193,34 @@ criteria_check_task:
     Score: X/10
     Evidence: "[list every banned word or phrase found, or 'none found']"
     Feedback: [for each banned word: the offending phrase → suggested replacement; "none" if passed]
+
+    TRACEABLE
+    Verdict: pass / fail
+    Score: X/10
+    Evidence: "[quote every ungrounded claim, or 'all claims grounded' if passed]"
+    Feedback: [for each ungrounded claim: the claim → what signal is missing; "none" if passed]
   agent: criteria_checker
 
 validation_verdict_task:
   description: >
-    Take the five criteria check results and produce the final
-    validation verdict for this email (iteration {iteration} of 5).
+    Take the nine criteria check results and produce the final
+    validation verdict for this email (iteration {iteration} of 10).
 
     OVERALL PASS RULE
-    The email passes if and only if ALL eight criteria are "pass".
+    The email passes if and only if ALL nine criteria are "pass".
     A single fail is a fail. There is no partial pass.
 
     ITERATION LOGIC
-    - If iteration < 5 and verdict is fail: produce rewrite
+    - If iteration < 10 and verdict is fail: produce rewrite
       instructions. Be specific about what must change and what
       must be preserved. The drafter should not have to guess.
-    - If iteration >= 5: the loop ends regardless of verdict.
+    - If iteration >= 10: the loop ends regardless of verdict.
       If still failing, note the verdict as "max_iterations_reached",
       document the residual issues, and identify which version across
       all iterations was the strongest (note: you only have context
       for the current email, so flag this for the flow to handle).
 
-    REWRITE INSTRUCTIONS (if failed and iteration < 5)
+    REWRITE INSTRUCTIONS (if failed and iteration < 10)
     Blocking issues: the specific things that MUST change.
       Be surgical — name the sentence, name the fix.
     Preserve: the things that are working and must survive
@@ -189,7 +235,7 @@ validation_verdict_task:
     than causing the drafter to abandon what is working.
   expected_output: >
     VALIDATION RESULT
-    Iteration: {iteration} / 5
+    Iteration: {iteration} / 10
     Verdict: passed / failed / max_iterations_reached
 
     CRITERIA SUMMARY
@@ -201,6 +247,7 @@ validation_verdict_task:
     - specific: pass/fail (X/10)
     - urgent: pass/fail (X/10)
     - style: pass/fail (X/10)
+    - traceable: pass/fail (X/10)
 
     POSITIVE NOTES
     [At least one thing the email does well]
@@ -209,7 +256,7 @@ validation_verdict_task:
     [Bulleted list of specific things that must change with
     the exact fix for each — empty if passed]
 
-    REWRITE DIRECTION (if failed and iteration < 5)
+    REWRITE DIRECTION (if failed and iteration < 10)
     [Single orienting sentence for the next draft]
 
     RESIDUAL ISSUES (if max_iterations_reached)

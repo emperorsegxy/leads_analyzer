@@ -35,15 +35,15 @@ DEFAULT_SERVICE_CATALOGUE = """
 def kickoff():
     """Run the full leads analysis and outreach pipeline with a sample lead."""
     lead = {
-        "company_name": "Paystack",
-        "company_website": "https://paystack.com",
-        "contact_name": "Shola Akinlade",
+        "company_name": "Wakanow",
+        "company_website": "https://www.wakanow.com",
+        "contact_name": "Adebayo Adedeji",
         "contact_title": "CEO",
-        "industry": "Fintech / Payments",
+        "industry": "Travels",
         "employee_count": "200-500",
         "annual_revenue": "$10M-$50M",
         "location": "Lagos, Nigeria",
-        "funding_stage": "Acquired (Stripe, 2020)",
+        "funding_stage": "",
         "notes": "",
         "threshold": 60,
         "service_catalogue": "",

@@ -6,14 +6,18 @@ from crewai.project import CrewBase, agent, crew, task
 
 class PainPoint(BaseModel):
     description: str
-    urgency: str  # high / medium / low
+    urgency: str          # high / medium / low
     consequence: str
+    evidence_type: str    # "observed" | "inferred"
+    source_signal: str    # named public signal, or "inferred from [X]"
 
 
 class StrategicPainPoint(BaseModel):
     description: str
-    urgency: str  # high / medium / low
+    urgency: str          # high / medium / low
     driver: str
+    evidence_type: str    # "observed" | "inferred"
+    source_signal: str    # named public signal, or "inferred from [X]"
 
 
 class BuyerPainProfile(BaseModel):

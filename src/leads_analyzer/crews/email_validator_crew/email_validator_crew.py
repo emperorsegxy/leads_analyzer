@@ -12,7 +12,7 @@ class CriteriaCheck(BaseModel):
 
 
 class ValidationResult(BaseModel):
-    iteration: int                     # 1-5, tracked by the flow
+    iteration: int                     # 1-10, tracked by the flow
     verdict: str                       # "passed" | "failed" | "max_iterations_reached"
     warm: CriteriaCheck
     genuinely_human: CriteriaCheck
@@ -22,6 +22,7 @@ class ValidationResult(BaseModel):
     specific: CriteriaCheck
     urgent: CriteriaCheck
     style: CriteriaCheck
+    traceable: CriteriaCheck
     positive_notes: list[str]
     blocking_issues: list[str]         # empty if passed
     rewrite_direction: str             # empty if passed or max iterations reached
@@ -34,7 +35,7 @@ class ValidationResult(BaseModel):
     @property
     def should_retry(self) -> bool:
         """True when the email failed but iterations remain. Used by the flow."""
-        return self.verdict == "failed" and self.iteration < 5
+        return self.verdict == "failed" and self.iteration < 10
 
 
 @CrewBase

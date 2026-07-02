@@ -164,11 +164,11 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         self.state.primary_trigger = profile.primary_trigger
         self.state.messaging_angle = profile.messaging_angle
         self.state.operational_pain_points = "\n".join(
-            f"- {p.description} [urgency: {p.urgency}] — consequence: {p.consequence}"
+            f"- {p.description} [urgency: {p.urgency}] [evidence: {p.evidence_type} — {p.source_signal}] — consequence: {p.consequence}"
             for p in profile.operational_pain_points
         )
         self.state.strategic_pain_points = "\n".join(
-            f"- {p.description} [urgency: {p.urgency}] — driver: {p.driver}"
+            f"- {p.description} [urgency: {p.urgency}] [evidence: {p.evidence_type} — {p.source_signal}] — driver: {p.driver}"
             for p in profile.strategic_pain_points
         )
         print("      Pain point analysis complete.")
@@ -255,6 +255,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             return
 
         print(f"\n[5/7] Matching services to lead pain...")
+
+        print(f"\nFrom Service Matching Flow. here's the service catalogue {self.state.service_catalogue}")
         result = ServiceMatchingCrew().crew().kickoff(inputs={
             "company_name": self.state.company_name,
             "contact_name": self.state.contact_name,
@@ -293,7 +295,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         positive_notes: list[str] = []
 
         while True:
-            print(f"         Iteration {iteration}/5 — drafting...")
+            print(f"         Iteration {iteration}/10 — drafting...")
             draft_result = EmailDrafterCrew().crew().kickoff(inputs={
                 "company_name": self.state.company_name,
                 "contact_name": self.state.contact_name,
@@ -316,7 +318,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             self._add_usage(draft_result.token_usage)
             email = draft_result.pydantic
 
-            print(f"         Iteration {iteration}/5 — validating...")
+            print(f"         Iteration {iteration}/10 — validating...")
             validation_result = EmailValidatorCrew().crew().kickoff(inputs={
                 "company_name": self.state.company_name,
                 "contact_name": self.state.contact_name,
@@ -325,6 +327,11 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 "email_body": email.body,
                 "word_count": email.word_count,
                 "iteration": iteration,
+                "research_report": self.state.research_report,
+                "recent_signals": self.state.recent_signals,
+                "buyer_context": self.state.buyer_context,
+                "primary_trigger": self.state.primary_trigger,
+                "lead_pain": self.state.lead_pain,
             })
             self._add_usage(validation_result.token_usage)
             validation = validation_result.pydantic
@@ -342,7 +349,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 print(f"         Passed on iteration {iteration}.")
                 break
 
-            if iteration >= 5:
+            if iteration >= 10:
                 self.state.email_passed = False
                 print(f"         Max iterations reached. Best draft kept.")
                 break
@@ -386,7 +393,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             output_dir / "outreach_email.md",
             f"# Outreach Email — {self.state.contact_name} @ {self.state.company_name}\n\n"
             f"**Validation:** {validation_note}  \n"
-            f"**Iteration:** {self.state.email_iteration}/5  \n"
+            f"**Iteration:** {self.state.email_iteration}/10  \n"
             f"**Hook source:** {self.state.email_hook_source}  \n"
             f"**Word count:** {self.state.email_word_count}\n\n"
             f"---\n\n"
