@@ -2,7 +2,39 @@
 import json
 import sys
 
+from leads_analyzer.catalogue import format_catalogue_for_prompt
+from leads_analyzer.env import load_env, missing_runtime_keys, sender_identity
 from leads_analyzer.flows.leads_flow import LeadsAnalyzerFlow
+
+# Full 3GS catalogue. The flow uses this unless the lead supplies its own.
+DEFAULT_SERVICE_CATALOGUE = format_catalogue_for_prompt()
+
+
+def _lead_with_defaults(lead: dict) -> dict:
+    load_env()
+    identity = sender_identity()
+    payload = dict(lead)
+    payload.setdefault("threshold", 60)
+    payload.setdefault("service_catalogue", "")
+    payload.setdefault("sender_name", identity["sender_name"])
+    payload.setdefault("sender_title", identity["sender_title"])
+    payload.setdefault("sender_company", identity["sender_company"])
+    return payload
+
+
+def _run_flow(lead: dict) -> None:
+    missing = missing_runtime_keys()
+    if missing:
+        raise SystemExit(
+            "Missing required API keys: "
+            + ", ".join(missing)
+            + ". Copy .env.example to .env and fill in the values."
+        )
+    flow = LeadsAnalyzerFlow()
+    try:
+        flow.kickoff(inputs=_lead_with_defaults(lead))
+    except Exception as exc:
+        raise SystemExit(f"Pipeline failed: {exc}") from exc
 
 
 def kickoff():
@@ -20,9 +52,7 @@ def kickoff():
         "notes": "",
         "threshold": 60,
     }
-
-    flow = LeadsAnalyzerFlow()
-    flow.kickoff(inputs=lead)
+    _run_flow(lead)
 
 
 def run_with_trigger():
@@ -40,10 +70,7 @@ def run_with_trigger():
     except json.JSONDecodeError as exc:
         raise SystemExit(f"Invalid JSON payload: {exc}") from exc
 
-    payload.setdefault("threshold", 60)
-
-    flow = LeadsAnalyzerFlow()
-    flow.kickoff(inputs=payload)
+    _run_flow(payload)
 
 
 def plot():

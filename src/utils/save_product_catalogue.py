@@ -1,8 +1,23 @@
+"""Populate the Pinecone 3GS catalogue index.
+
+Run from the repo root after setting OPENAI_API_KEY and PINECONE_API_KEY
+(or PINE_CONE_API_KEY):
+
+    PYTHONPATH=src uv run python src/utils/save_product_catalogue.py
+"""
+
 import json
+import sys
 from pathlib import Path
+
+SRC_DIR = Path(__file__).resolve().parents[1]
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
 from embedding import embed
 from pinecone_setup import _create_index, upsert_vectorized_chunks
 from utils.chunker import hash_content, make_chunk_id
+
 
 def build_metadata(product):
     metadata = {
@@ -28,7 +43,6 @@ def build_metadata(product):
 
 
 def vectorize_catalogue():
-    # catalogue = json.load(open(os.path.basename(__file__)))
     src_folder = Path(__file__).parent.parent
     assets_folder = src_folder / "assets"
     catalogue_json = json.load(open(assets_folder / "3gs-catalogue.json"))
@@ -41,7 +55,6 @@ def vectorize_catalogue():
         } for product in products
     ]
 
-
     vectors = [
         {
             "id": make_chunk_id("3gs-catalogue", i),
@@ -51,18 +64,16 @@ def vectorize_catalogue():
         for i, chunk in enumerate(chunks)
     ]
 
-    print(vectors)
-
     return vectors
+
 
 def save_catalogue():
     vectors = vectorize_catalogue()
     _index = _create_index()
     upsert_vectorized_chunks(chunks=vectors, index=_index)
-    return
+    return len(vectors)
+
 
 if __name__ == "__main__":
-    # save_catalogue()
-    index = _create_index()
-    res = index.query(vector=embed(["growth increment"]), top_k=5, include_metadata=True)
-    print(res)
+    count = save_catalogue()
+    print(f"Upserted {count} catalogue vectors into 3gs-knowledge-base.")

@@ -6,7 +6,7 @@ from pinecone_setup import _create_index, upsert_vectorized_chunks
 def chunk_docs(docs):
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=1000,
-        chunk_overlap=True,
+        chunk_overlap=200,
     )
     return splitter.split_text(docs)
 
@@ -24,11 +24,8 @@ if __name__ == "__main__":
     chunks = chunks_list("3gs", chunks)
     print(chunks)
 
-    # embeddings = embed([c["text"] for c in chunks])
     embeddings = [embed([c["text"]]) for c in chunks]
-    print(embeddings)
     assert len(embeddings) == len(chunks)
-    print(len(embeddings) == len(chunks))
 
     vectors = [
         {

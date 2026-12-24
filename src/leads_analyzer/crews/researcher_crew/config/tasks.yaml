@@ -124,7 +124,6 @@ research_report_task:
     8. Service-Relevant Signals (compiled from the earlier tasks, or
        "none observed")
   agent: lead_researcher
-  output_file: output/research_report.md
 
 recent_signals_task:
   description: >
@@ -163,5 +162,4 @@ recent_signals_task:
     engineering blog post details multi-currency infrastructure work,
     signalling imminent cross-border expansion."}
   agent: lead_researcher
-  output_file: output/recent_signals.md
   context: [research_report_task]

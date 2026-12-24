@@ -2,6 +2,9 @@ from pydantic import BaseModel
 from crewai import Agent, Crew, Process, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
+from crewai_tools import SerperDevTool, ScrapeWebsiteTool
+
+from leads_analyzer.paths import output_dir
 
 
 class PainPoint(BaseModel):
@@ -10,6 +13,7 @@ class PainPoint(BaseModel):
     consequence: str
     evidence_type: str    # "observed" | "inferred"
     source_signal: str    # named public signal, or "inferred from [X]"
+    catalogue_relevance: str  # "maps to [service name]" | "outside catalogue"
 
 
 class StrategicPainPoint(BaseModel):
@@ -18,6 +22,7 @@ class StrategicPainPoint(BaseModel):
     driver: str
     evidence_type: str    # "observed" | "inferred"
     source_signal: str    # named public signal, or "inferred from [X]"
+    catalogue_relevance: str  # "maps to [service name]" | "outside catalogue"
 
 
 class BuyerPainProfile(BaseModel):
@@ -43,6 +48,7 @@ class PainPointsCrew:
     def buyer_persona_analyst(self) -> Agent:
         return Agent(
             config=self.agents_config["buyer_persona_analyst"],  # type: ignore[index]
+            tools=[SerperDevTool(), ScrapeWebsiteTool()],
             verbose=True,
         )
 
@@ -50,6 +56,7 @@ class PainPointsCrew:
     def operational_pain_analyst(self) -> Agent:
         return Agent(
             config=self.agents_config["operational_pain_analyst"],  # type: ignore[index]
+            tools=[SerperDevTool(), ScrapeWebsiteTool()],
             verbose=True,
         )
 
@@ -57,6 +64,7 @@ class PainPointsCrew:
     def strategic_pain_analyst(self) -> Agent:
         return Agent(
             config=self.agents_config["strategic_pain_analyst"],  # type: ignore[index]
+            tools=[SerperDevTool(), ScrapeWebsiteTool()],
             verbose=True,
         )
 
@@ -83,6 +91,7 @@ class PainPointsCrew:
         return Task(
             config=self.tasks_config["pain_points_synthesis_task"],  # type: ignore[index]
             output_pydantic=BuyerPainProfile,
+            output_file=str(output_dir() / "pain_points_report.md"),
         )
 
     @crew

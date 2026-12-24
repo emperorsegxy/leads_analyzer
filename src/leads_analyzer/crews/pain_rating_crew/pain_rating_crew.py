@@ -3,6 +3,8 @@ from crewai import Agent, Crew, Process, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
 
+from leads_analyzer.paths import output_dir
+
 
 class RatedPain(BaseModel):
     pain: str
@@ -75,6 +77,7 @@ class PainRatingCrew:
         return Task(
             config=self.tasks_config["pain_priority_task"],  # type: ignore[index]
             output_pydantic=PainPriorityMap,
+            output_file=str(output_dir() / "pain_priority_map.md"),
         )
 
     @crew

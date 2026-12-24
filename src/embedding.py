@@ -1,17 +1,28 @@
-from dotenv import load_dotenv
+"""OpenAI embeddings. The client is created on first use so imports do not need a key."""
+
+from __future__ import annotations
+
 from openai import OpenAI
 
-load_dotenv(verbose=True)
+_client: OpenAI | None = None
 
-openai_client = OpenAI()
+
+def _openai_client() -> OpenAI:
+    global _client
+    if _client is None:
+        _client = OpenAI()
+    return _client
+
 
 def embed(docs: list[str]) -> list[float]:
-    res = openai_client.embeddings.create(model="text-embedding-3-small", input=docs)
-    print(res)
-
+    cleaned = [doc for doc in docs if isinstance(doc, str) and doc.strip()]
+    if not cleaned:
+        raise ValueError("Cannot embed an empty document list.")
+    res = _openai_client().embeddings.create(model="text-embedding-3-small", input=cleaned)
     return res.data[0].embedding
 
+
 if __name__ == "__main__":
-    text = ['let her run', 'from all the worries']
+    text = ["let her run", "from all the worries"]
     embedded_chunks = embed(text)
-    print(embedded_chunks)
+    print(len(embedded_chunks))

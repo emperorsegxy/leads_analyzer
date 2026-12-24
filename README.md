@@ -1,56 +1,71 @@
-# {{crew_name}} Crew
+# Leads Analyzer
 
-Welcome to the {{crew_name}} Crew project, powered by [crewAI](https://crewai.com). This template is designed to help you set up a multi-agent AI system with ease, leveraging the powerful and flexible framework provided by crewAI. Our goal is to enable your agents to collaborate effectively on complex tasks, maximizing their collective intelligence and capabilities.
+CrewAI flow that researches a company, qualifies the lead, analyses buyer pain, matches a 3GS Network service, and drafts a cold email for human review. The pipeline does not send email.
+
+## Pipeline
+
+1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals.
+2. Qualify the lead against a 60-point default threshold. The flow recomputes the total from the five criterion scores.
+3. Analyse operational and strategic pain points, using the full research report and the catalogue.
+4. Rate and prioritise pains against the catalogue.
+5. Match a headline service.
+6. Draft and validate an outreach email (up to 10 attempts), keeping the strongest draft.
 
 ## Installation
 
-Ensure you have Python >=3.10 <3.14 installed on your system. This project uses [UV](https://docs.astral.sh/uv/) for dependency management and package handling, offering a seamless setup and execution experience.
-
-First, if you haven't already, install uv:
+Python >= 3.10 and < 3.14. This project uses [uv](https://docs.astral.sh/uv/).
 
 ```bash
 pip install uv
+uv sync
 ```
 
-Next, navigate to your project directory and install the dependencies:
-
-(Optional) Lock the dependencies and install them by using the CLI command:
-```bash
-crewai install
-```
-
-### Customizing
-
-**Add your `OPENAI_API_KEY` into the `.env` file**
-
-- Modify `src/leads_analyzer/config/agents.yaml` to define your agents
-- Modify `src/leads_analyzer/config/tasks.yaml` to define your tasks
-- Modify `src/leads_analyzer/crew.py` to add your own logic, tools and specific args
-- Modify `src/leads_analyzer/main.py` to add custom inputs for your agents and tasks
-
-## Running the Project
-
-To kickstart your flow and begin execution, run this from the root folder of your project:
+Copy the example environment file and fill in keys:
 
 ```bash
-crewai run
+cp .env.example .env
 ```
 
-This command initializes the leads_analyzer Flow as defined in your configuration.
+Required keys:
 
-This example, unmodified, will run a content creation flow on AI Agents and save the output to `output/post.md`.
+- `OPENAI_API_KEY` — gpt-4o-mini agents, the gpt-5 email writer, and embeddings
+- `DEEPSEEK_API_KEY` — DeepSeek agents
+- `SERPER_API_KEY` — web search during research and pain analysis
 
-## Understanding Your Crew
+Recommended:
 
-The leads_analyzer Crew is composed of multiple AI agents, each with unique roles, goals, and tools. These agents collaborate on a series of tasks, defined in `config/tasks.yaml`, leveraging their collective skills to achieve complex objectives. The `config/agents.yaml` file outlines the capabilities and configurations of each agent in your crew.
+- `SENDER_NAME`, `SENDER_TITLE`, `SENDER_COMPANY` — email signature
 
-## Support
+## Service catalogue
 
-For support, questions, or feedback regarding the {{crew_name}} Crew or crewAI.
+Every run uses the full catalogue in `src/assets/3gs-catalogue.json`. To use a different one, pass its text as `service_catalogue` in the lead payload.
 
-- Visit our [documentation](https://docs.crewai.com)
-- Reach out to us through our [GitHub repository](https://github.com/joaomdmoura/crewai)
-- [Join our Discord](https://discord.com/invite/X4JWnZnxPb)
-- [Chat with our docs](https://chatg.pt/DWjSBZn)
+The flow does not use Pinecone. `src/utils/save_product_catalogue.py` can still index the catalogue for separate experiments, and needs `PINECONE_API_KEY` (or the legacy `PINE_CONE_API_KEY`).
 
-Let's create wonders together with the power and simplicity of crewAI.
+## Running
+
+From the repo root:
+
+```bash
+uv run kickoff
+```
+
+Or pass a JSON lead:
+
+```bash
+uv run run_with_trigger '{"company_name": "Acme", "company_website": "https://example.com", "contact_name": "Ada", "contact_title": "CEO", "industry": "Fintech", "employee_count": "50-100", "annual_revenue": "$5M-$10M", "location": "Lagos", "funding_stage": "Series A", "notes": ""}'
+```
+
+Outputs are written to `output/` at the repo root, including the research report, lead summary, outreach draft, and per-iteration validation notes.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+Tests cover scoring gates, catalogue formatting, pain extraction, draft selection, cost estimates, and imports without API keys. They do not call live LLM, search, or Pinecone APIs.
+
+## Configuration
+
+Crew agents and tasks live under `src/leads_analyzer/crews/*/config/`. The flow is `src/leads_analyzer/flows/leads_flow.py`. The sample lead is in `src/leads_analyzer/main.py`.

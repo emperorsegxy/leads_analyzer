@@ -1,0 +1,234 @@
+"""Pure pipeline helpers that can be tested without API keys or crew runs."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Iterable, Mapping, Sequence
+
+# Draft/validate attempts per lead. The validator crew's YAML prompts state this number too.
+MAX_EMAIL_ITERATIONS = 10
+
+# gpt-5 list prices (USD per 1M tokens), Dec 2026.
+GPT5_INPUT_PER_M = 1.250
+GPT5_OUTPUT_PER_M = 10.000
+
+# gpt-4o-mini list prices (USD per 1M tokens), Dec 2026.
+GPT4O_MINI_INPUT_PER_M = 0.150
+GPT4O_MINI_OUTPUT_PER_M = 0.600
+
+# DeepSeek Flash list prices (USD per 1M tokens), cache-miss input, Dec 2026.
+# Peak hours: 01:00–04:00 and 06:00–10:00 UTC, Monday–Friday.
+DEEPSEEK_FLASH_OFFPEAK_INPUT_PER_M = 0.150
+DEEPSEEK_FLASH_OFFPEAK_OUTPUT_PER_M = 0.600
+DEEPSEEK_FLASH_PEAK_INPUT_PER_M = 0.300
+DEEPSEEK_FLASH_PEAK_OUTPUT_PER_M = 1.200
+
+# Agents in this pipeline: most use DeepSeek Flash, some gpt-4o-mini, and the email writer gpt-5.
+# Counted from the crew YAML llm fields (research lead_researcher runs two tasks).
+DEEPSEEK_AGENT_WEIGHT = 13
+GPT5_AGENT_WEIGHT = 1
+GPT4O_MINI_AGENT_WEIGHT = 8
+
+BLOCKING_EMAIL_CRITERIA = (
+    "grounded",
+    "brief",
+    "on_business",
+    "specific",
+    "urgent",
+    "style",
+)
+SOFT_EMAIL_CRITERIA = (
+    "warm",
+    "genuinely_human",
+    "kind",
+)
+ALL_EMAIL_CRITERIA = BLOCKING_EMAIL_CRITERIA + SOFT_EMAIL_CRITERIA
+
+
+def criterion_score(criterion: Any) -> int:
+    if criterion is None:
+        return 0
+    if isinstance(criterion, Mapping):
+        return int(criterion.get("score") or 0)
+    return int(getattr(criterion, "score", 0) or 0)
+
+
+def qualification_total(score: Any) -> int:
+    """Sum the five 0–20 criteria. Ignores the model's total_score field."""
+    fields = (
+        "icp_fit",
+        "budget_signal",
+        "timing_signal",
+        "decision_maker_access",
+        "growth_indicators",
+    )
+    total = 0
+    for field in fields:
+        value = score.get(field) if isinstance(score, Mapping) else getattr(score, field, None)
+        total += criterion_score(value)
+    return total
+
+
+def is_qualified(score: Any, threshold: int) -> bool:
+    """A lead qualifies only when the recomputed total meets the threshold."""
+    return qualification_total(score) >= int(threshold)
+
+
+def extract_research_report(crew_result: Any) -> str:
+    """Return the research report from crew task outputs, not a shared file."""
+    tasks = getattr(crew_result, "tasks_output", None) or []
+    for task in tasks:
+        name = (getattr(task, "name", None) or "").strip()
+        if name == "research_report_task":
+            raw = getattr(task, "raw", None) or ""
+            if str(raw).strip():
+                return str(raw)
+    # Fallback: the compiled report is the long markdown task, not recent_signals JSON.
+    for task in tasks:
+        raw = str(getattr(task, "raw", "") or "")
+        if "Company Overview" in raw or "Research Gaps" in raw:
+            return raw
+    raw = str(getattr(crew_result, "raw", "") or "")
+    return raw
+
+
+def criterion_verdict(criterion: Any) -> str:
+    if criterion is None:
+        return "fail"
+    if isinstance(criterion, Mapping):
+        return str(criterion.get("verdict") or "fail").strip().lower()
+    return str(getattr(criterion, "verdict", "fail") or "fail").strip().lower()
+
+
+def email_passes(validation: Any) -> bool:
+    """
+    Pass when every blocking criterion passes and at least two of the three
+    softer tone criteria pass. Subjective tone alone should not burn the loop.
+    """
+    blocking_ok = all(
+        criterion_verdict(_criterion(validation, name)) == "pass"
+        for name in BLOCKING_EMAIL_CRITERIA
+    )
+    soft_passes = sum(
+        1
+        for name in SOFT_EMAIL_CRITERIA
+        if criterion_verdict(_criterion(validation, name)) == "pass"
+    )
+    return blocking_ok and soft_passes >= 2
+
+
+def email_quality_key(validation: Any, passed: bool | None = None) -> tuple[int, int, int]:
+    """Higher is better: passed flag, blocking passes, then total criterion score."""
+    if passed is None:
+        passed = email_passes(validation)
+    blocking_passes = sum(
+        1
+        for name in BLOCKING_EMAIL_CRITERIA
+        if criterion_verdict(_criterion(validation, name)) == "pass"
+    )
+    total_score = sum(criterion_score(_criterion(validation, name)) for name in ALL_EMAIL_CRITERIA)
+    return (1 if passed else 0, blocking_passes, total_score)
+
+
+def _criterion(validation: Any, name: str) -> Any:
+    if isinstance(validation, Mapping):
+        return validation.get(name)
+    return getattr(validation, name, None)
+
+
+def is_deepseek_peak(now: datetime | None = None) -> bool:
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    utc = current.astimezone(timezone.utc)
+    if utc.weekday() >= 5:
+        return False
+    hour = utc.hour
+    return (1 <= hour < 4) or (6 <= hour < 10)
+
+
+def blended_token_prices(now: datetime | None = None) -> tuple[float, float]:
+    deepseek_in = (
+        DEEPSEEK_FLASH_PEAK_INPUT_PER_M if is_deepseek_peak(now) else DEEPSEEK_FLASH_OFFPEAK_INPUT_PER_M
+    )
+    deepseek_out = (
+        DEEPSEEK_FLASH_PEAK_OUTPUT_PER_M if is_deepseek_peak(now) else DEEPSEEK_FLASH_OFFPEAK_OUTPUT_PER_M
+    )
+    total_weight = DEEPSEEK_AGENT_WEIGHT + GPT4O_MINI_AGENT_WEIGHT + GPT5_AGENT_WEIGHT
+    input_price = (
+        (DEEPSEEK_AGENT_WEIGHT * deepseek_in) + (GPT4O_MINI_AGENT_WEIGHT * GPT4O_MINI_INPUT_PER_M)
+        + (GPT5_AGENT_WEIGHT * GPT5_INPUT_PER_M)
+    ) / total_weight
+    output_price = (
+        (DEEPSEEK_AGENT_WEIGHT * deepseek_out) + (GPT4O_MINI_AGENT_WEIGHT * GPT4O_MINI_OUTPUT_PER_M)
+        + (GPT5_AGENT_WEIGHT * GPT5_OUTPUT_PER_M)
+    ) / total_weight
+    return input_price, output_price
+
+
+def format_cost_summary(
+    prompt_tokens: int,
+    completion_tokens: int,
+    total_tokens: int,
+    requests: int,
+    now: datetime | None = None,
+) -> str:
+    input_price, output_price = blended_token_prices(now)
+    input_cost = (prompt_tokens / 1_000_000) * input_price
+    output_cost = (completion_tokens / 1_000_000) * output_price
+    total_cost = input_cost + output_cost
+    peak_note = "DeepSeek peak rates" if is_deepseek_peak(now) else "DeepSeek off-peak rates"
+    return (
+        f"\n  FLOW COST SUMMARY (estimate)\n"
+        f"  Requests      : {requests}\n"
+        f"  Prompt tokens : {prompt_tokens:,}\n"
+        f"  Output tokens : {completion_tokens:,}\n"
+        f"  Total tokens  : {total_tokens:,}\n"
+        f"  Pricing       : blended gpt-4o-mini + gpt-5 + DeepSeek Flash ({peak_note})\n"
+        f"  Cost          : ${total_cost:.4f}  "
+        f"(input ${input_cost:.4f} + output ${output_cost:.4f})\n"
+        f"  Note          : CrewAI reports combined tokens, so this is a weighted estimate."
+    )
+
+
+def format_pain_lines(pains: Iterable[Any], extra_field: str) -> str:
+    """One line per pain. The evidence tag drives how the email drafter words each claim."""
+
+    def value(pain: Any, name: str) -> str:
+        found = pain.get(name) if isinstance(pain, Mapping) else getattr(pain, name, None)
+        return str(found or "").strip()
+
+    lines: list[str] = []
+    for pain in pains or []:
+        line = f"- {value(pain, 'description')} [urgency: {value(pain, 'urgency')}]"
+        evidence = " — ".join(
+            part for part in (value(pain, "evidence_type"), value(pain, "source_signal")) if part
+        )
+        if evidence:
+            line += f" [evidence: {evidence}]"
+        relevance = value(pain, "catalogue_relevance")
+        if relevance:
+            line += f" [catalogue: {relevance}]"
+        lines.append(f"{line} — {extra_field}: {value(pain, extra_field)}")
+    return "\n".join(lines)
+
+
+def research_inputs(state: Any) -> dict[str, Any]:
+    """Common lead context passed into crews after research."""
+    return {
+        "company_name": state.company_name,
+        "company_website": state.company_website,
+        "contact_name": state.contact_name,
+        "contact_title": state.contact_title,
+        "industry": state.industry,
+        "website": state.company_website,
+        "employee_count": state.employee_count,
+        "annual_revenue": state.annual_revenue,
+        "location": state.location,
+        "funding_stage": state.funding_stage,
+        "recent_signals": state.recent_signals,
+        "research_report": state.research_report,
+        "notes": state.notes,
+        "threshold": state.threshold,
+        "service_catalogue": state.service_catalogue,
+    }

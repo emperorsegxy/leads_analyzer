@@ -3,6 +3,8 @@ from crewai import Agent, Crew, Process, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
 
+from leads_analyzer.paths import output_dir
+
 
 class OutreachEmail(BaseModel):
     subject_line: str
@@ -62,6 +64,7 @@ class EmailDrafterCrew:
         return Task(
             config=self.tasks_config["email_review_task"],  # type: ignore[index]
             output_pydantic=OutreachEmail,
+            output_file=str(output_dir() / "email_draft_review.md"),
         )
 
     @crew

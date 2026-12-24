@@ -67,6 +67,7 @@ email_draft_task:
     - Pitch angle: {lead_with_pitch}
     - Messaging angle: {messaging_angle}
     - Buyer context: {buyer_context}
+    - Sender: {sender_name}, {sender_title}, {sender_company}
 
     RESEARCH REPORT (your fact-checking source — only assert in the
     email what this report or the raw signals explicitly state; anything
@@ -138,7 +139,9 @@ email_draft_task:
     - End with a single, low-friction ask that is specific enough to
       feel real: a 20-minute call, a single question they can answer
       yes or no — not "discuss strategies"
-    - Sign off as a human, not a company
+    - Sign off with the sender identity below. Do not invent a name,
+      title, or company. If a field is blank, omit that line.
+      Sender: {sender_name}, {sender_title}, {sender_company}
     - No "I hope this finds you well", no "excited to connect",
       no "would love to chat", no "synergy", no "leverage",
       no "innovative", no "seamlessly", no "rapidly evolving"
@@ -269,4 +272,3 @@ email_review_task:
 
     [email body]
   agent: email_critic
-  output_file: output/outreach_email.md
