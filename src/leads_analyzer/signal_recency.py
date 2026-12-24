@@ -545,6 +545,28 @@ def match_tokens(text: str) -> set[str]:
     return distinctive_hook_tokens(text) | subject_term_tokens(text)
 
 
+def event_wording_stems(text: str) -> set[str]:
+    """Event stems present in the claim, including generic forms such as hiring."""
+    stems: set[str] = set()
+    normalized = normalize_text(_claim_text(text))
+    for token in normalized.split():
+        for stem in EVENT_STEMS:
+            if token.startswith(stem):
+                stems.add(stem)
+                break
+    return stems
+
+
+def _role_subject_terms(text: str, ignore: set[str], supported: set[str]) -> set[str]:
+    """Distinctive subject terms that are not already entities, amounts, or places."""
+    hooks = distinctive_hook_tokens(text)
+    return {
+        token
+        for token in subject_term_tokens(text) - ignore - supported
+        if token not in hooks and not _is_place_token(token) and not _is_amount_token(token)
+    }
+
+
 def hook_tokens(text: str) -> set[str]:
     """Tokens that can tie an email to a specific stale or undated signal.
 
@@ -682,10 +704,25 @@ def _email_mentions_signal(
 ) -> bool:
     ignore = ignore_tokens or set()
     supported = recent_supported or set()
-    email_tokens = match_tokens(email) - ignore
-    signal_tokens = match_tokens(signal.text) - ignore
-    overlap = (signal_tokens & email_tokens) - supported
-    return bool(overlap)
+    hook_overlap = (
+        (distinctive_hook_tokens(signal.text) - ignore)
+        & (distinctive_hook_tokens(email) - ignore)
+    ) - supported
+    if hook_overlap:
+        return True
+
+    signal_subjects = _role_subject_terms(signal.text, ignore, supported)
+    if not signal_subjects:
+        return False
+    shared_subjects = signal_subjects & (subject_term_tokens(email) - ignore)
+    if not shared_subjects:
+        return False
+    # One shared role word is not enough. Require most of the signal's
+    # subject terms, or the signal's event wording plus a subject term.
+    most = len(signal_subjects) // 2 + 1
+    if len(shared_subjects) >= most:
+        return True
+    return bool(event_wording_stems(email) & event_wording_stems(signal.text))
 
 
 def _email_dates_signal(email: str, signal: ClassifiedSignal) -> bool:

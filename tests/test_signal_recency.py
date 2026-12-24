@@ -495,6 +495,28 @@ def test_undated_hiring_hook_with_role_terms_is_rejected():
     assert any("warehouse supervisors" in issue.lower() or "hiring" in issue.lower() for issue in issues)
 
 
+ZENVORA_GOOD_WAREHOUSE_PROBE = (
+    "Hi Folake,\n\n"
+    "Congratulations on the same-day delivery launch in Accra in October. "
+    "Warehouse teams often feel that pressure first.\n\n"
+    "Would you be open to a 20-minute call?"
+)
+ZENVORA_GOOD_SUPERVISORS_PROBE = (
+    "Hi Folake,\n\n"
+    "Since the Jumia partnership went live in August, supervisors may be "
+    "juggling more shifts.\n\n"
+    "Would you be open to a 20-minute call?"
+)
+
+
+def test_good_warehouse_mention_does_not_match_undated_hiring_signal():
+    assert _zenvora_gate(ZENVORA_GOOD_WAREHOUSE_PROBE) == []
+
+
+def test_good_supervisors_mention_does_not_match_undated_hiring_signal():
+    assert _zenvora_gate(ZENVORA_GOOD_SUPERVISORS_PROBE) == []
+
+
 def test_good_zenvora_emails_using_recent_signals_are_not_rejected():
     goods = [
         (
@@ -512,6 +534,14 @@ def test_good_zenvora_emails_using_recent_signals_are_not_rejected():
             "Hi Folake,\n\n"
             "Since the Lagos sorting centre opened in August, volumes may be spreading "
             "across more sites.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        ZENVORA_GOOD_WAREHOUSE_PROBE,
+        ZENVORA_GOOD_SUPERVISORS_PROBE,
+        (
+            "Hi Folake,\n\n"
+            "The October Accra launch and the August Lagos sorting centre both look "
+            "like current operating hooks.\n\n"
             "Would you be open to a 20-minute call?"
         ),
     ]
