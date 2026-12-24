@@ -4,12 +4,12 @@ CrewAI flow that researches a company, qualifies the lead, analyses buyer pain, 
 
 ## Pipeline
 
-1. Research the company and compile a report plus recent signals.
+1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals.
 2. Qualify the lead against a 60-point default threshold. The flow recomputes the total from the five criterion scores.
-3. Analyse operational and strategic pain points, using the full research report.
-4. Search the 3GS catalogue (Pinecone when the index is populated, otherwise the local JSON catalogue) and rate pains.
+3. Analyse operational and strategic pain points, using the full research report and the catalogue.
+4. Rate and prioritise pains against the catalogue.
 5. Match a headline service.
-6. Draft and validate an outreach email, keeping the strongest draft.
+6. Draft and validate an outreach email (up to 10 attempts), keeping the strongest draft.
 
 ## Installation
 
@@ -28,24 +28,19 @@ cp .env.example .env
 
 Required keys:
 
-- `OPENAI_API_KEY` — embeddings and gpt-4o-mini agents
+- `OPENAI_API_KEY` — gpt-4o-mini agents, the gpt-5 email writer, and embeddings
 - `DEEPSEEK_API_KEY` — DeepSeek agents
 - `SERPER_API_KEY` — web search during research and pain analysis
 
 Recommended:
 
-- `PINECONE_API_KEY` (or the legacy `PINE_CONE_API_KEY`) — catalogue similarity search
 - `SENDER_NAME`, `SENDER_TITLE`, `SENDER_COMPANY` — email signature
 
-## Populate the Pinecone catalogue
+## Service catalogue
 
-The flow can run from `src/assets/3gs-catalogue.json` when Pinecone is missing or empty. For similarity search, upsert the catalogue once:
+Every run uses the full catalogue in `src/assets/3gs-catalogue.json`. To use a different one, pass its text as `service_catalogue` in the lead payload.
 
-```bash
-PYTHONPATH=src uv run python src/utils/save_product_catalogue.py
-```
-
-This repository cannot confirm whether an existing Pinecone index is already populated. Check the index `3gs-knowledge-base` in your Pinecone project before relying on search hits.
+The flow does not use Pinecone. `src/utils/save_product_catalogue.py` can still index the catalogue for separate experiments, and needs `PINECONE_API_KEY` (or the legacy `PINE_CONE_API_KEY`).
 
 ## Running
 

@@ -13,11 +13,23 @@ company_profile_task:
 
     Use the company website ({company_website}) as your primary source,
     supplemented by LinkedIn, Crunchbase, and any news coverage you find.
+
+    OUR SERVICE CATALOGUE — for context only, not to be repeated verbatim
+    in the profile
+    {service_catalogue}
+
+    As you profile the company, note anything about its footprint, stage,
+    or public presence that echoes a trigger in the catalogue above (e.g.
+    entering a new market, scaling past its current systems, a startup
+    close to raising). Do not force a connection that is not genuinely
+    there.
   expected_output: >
     A structured company profile containing: company name, founded year,
     HQ location, all operational geographies, primary and secondary
     industries, employee count range, growth stage, and a brief description.
-    Format as clearly labelled fields, not prose.
+    Format as clearly labelled fields, not prose. End with a short
+    "Service-Relevant Signals" note on anything observed that echoes a
+    catalogue trigger, or "none observed."
   agent: lead_researcher
 
 financial_research_task:
@@ -36,11 +48,21 @@ financial_research_task:
 
     Produce a low / mid / high revenue estimate range and explain the
     signals that drive each bound.
+
+    OUR SERVICE CATALOGUE — for context only
+    {service_catalogue}
+
+    Revenue, funding, and headcount signals often line up with a trigger
+    in the catalogue above — a recent raise, a scale-up outgrowing its
+    commercial systems, a startup preparing to fundraise. This is context,
+    not a scoring input — do not let it change your revenue estimate.
   expected_output: >
     Revenue range estimate (e.g. $5M–$20M ARR) with a confidence level
     (low / medium / high), a bullet list of the evidence signals used,
     and a one-sentence rationale for the range. Flag if no reliable
-    signals could be found.
+    signals could be found. End with a short "Service-Relevant Signals"
+    note on anything observed that echoes a catalogue trigger, or "none
+    observed."
   agent: financial_analyst
 
 services_research_task:
@@ -59,10 +81,22 @@ services_research_task:
 
     Use the company website ({company_website}), product pages, case
     studies, G2/Capterra reviews, and job postings as sources.
+
+    OUR SERVICE CATALOGUE — for context only
+    {service_catalogue}
+
+    Because this research puts you directly inside their website, content,
+    and public profiles, you are well placed to notice the gaps our
+    catalogue is built to close — weak search visibility, thin or
+    inconsistent LinkedIn activity, no real content strategy, review or
+    reputation issues. Only flag what you directly observed, not what you
+    infer.
   expected_output: >
     A service map listing each product or service line with: its name,
     category, target customer segment, 2-3 key differentiators, and
     notable integrations or certifications. Use a structured list format.
+    End with a short "Service-Relevant Signals" note on anything directly
+    observed that echoes a catalogue trigger, or "none observed."
   agent: services_analyst
 
 research_report_task:
@@ -74,7 +108,9 @@ research_report_task:
     The report must be structured with clearly labelled sections and must
     not introduce any new claims — only synthesise what was found in the
     earlier tasks. Highlight any gaps where information could not be
-    confirmed.
+    confirmed. Also compile a Service-Relevant Signals section from the
+    notes surfaced in the company, financial, and services research above
+    — do not introduce anything new there either.
   expected_output: >
     A complete company intelligence report in markdown with the following
     sections:
@@ -85,6 +121,8 @@ research_report_task:
     5. Products & Services (service map summary)
     6. Key Differentiators
     7. Research Gaps (anything that could not be confirmed)
+    8. Service-Relevant Signals (compiled from the earlier tasks, or
+       "none observed")
   agent: lead_researcher
 
 recent_signals_task:
@@ -103,6 +141,16 @@ recent_signals_task:
 
     Use the company website ({company_website}), Google News, TechCrunch,
     LinkedIn, and job boards as sources.
+
+    OUR SERVICE CATALOGUE — search with this in mind
+    {service_catalogue}
+
+    Weight your search toward news that echoes a trigger in the catalogue
+    above — market expansion, fundraising, leadership hires signalling a
+    commercial push, visible reputation or search-presence issues —
+    without ignoring other genuinely significant developments. If several
+    signals compete for space in the summary, favour the one that maps
+    to something we can act on.
   expected_output: >
     A JSON object with a single key "recent_signals" whose value is a
     2–4 sentence plain-English summary of the most significant recent

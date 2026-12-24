@@ -4,7 +4,7 @@ criteria_check_task:
     criterion, identify the specific line or pattern that determined
     your verdict — do not give general impressions.
 
-    EMAIL UNDER REVIEW (iteration {iteration} of 5)
+    EMAIL UNDER REVIEW (iteration {iteration} of 10)
     ---
     Subject: {email_subject}
 
@@ -16,9 +16,18 @@ criteria_check_task:
 
     LEAD CONTEXT FOR FACT-CHECKING
     - Lead pain: {lead_pain}
+    - Operational pain points: {operational_pain_points}
+    - Strategic pain points: {strategic_pain_points}
+    - Primary trigger: {primary_trigger}
     - Headline service: {headline_service}
     - Pitch: {lead_with_pitch}
     - Recent signals: {recent_signals}
+    - Buyer context: {buyer_context}
+
+    Each operational and strategic pain carries an evidence tag
+    ([evidence: observed — <signal>] or [evidence: inferred — <reasoning>])
+    and a catalogue tag. Use those tags when applying the GROUNDED
+    observed/inferred standards below.
 
     RESEARCH REPORT (authoritative source for factual claims):
     {research_report}
@@ -30,12 +39,28 @@ criteria_check_task:
     1. GROUNDED
     Check every specific factual claim against the research report and
     recent signals: launches, expansion, hiring, funding, partnerships,
-    revenue, timing. A claim is grounded if the source states it, or if
-    the email hedges an inference ("signals suggest").
-    Pass: every factual claim is sourced or explicitly hedged, and the
-    named pain is consistent with {lead_pain}.
-    Fail: any claim is absent from the sources, overstated, or the pain
-    does not match the lead context.
+    revenue, timing. Apply two distinct standards:
+
+    OBSERVED claims (stated as facts):
+    Must trace to a specific named public signal in the research report
+    or recent signals. Buyer context, lead pain, primary trigger, and
+    pitch are our own analysis, not evidence. If the only support is an
+    inference or assumption, it fails — regardless of whether it is
+    probably true.
+
+    INFERRED claims (framed as hypotheses or questions):
+    Must be framed with hedging language ("signals suggest...", "are you
+    finding that...", "typically this means...", "based on your
+    expansion into..."). An inferred pain stated as a bare assertion —
+    "your team does X", "you have no Y" — fails even if the inference
+    is reasonable.
+
+    Pass: every bare assertion traces to a named public signal, every
+    inferred claim is framed as a hypothesis or question, and the named
+    pain is consistent with {lead_pain}.
+    Fail: quote each failing claim, state whether it is an unsourced
+    assertion, an unhedged inference, or a pain that does not match the
+    lead context, and specify the fix.
 
     2. BRIEF
     Count the body words. The body must be 150–200 words.
@@ -108,8 +133,8 @@ criteria_check_task:
     GROUNDED
     Verdict: pass / fail
     Score: X/10
-    Evidence: "[quoted sentence from email]"
-    Feedback: [specific fix if failed, "none" if passed]
+    Evidence: "[quote every ungrounded claim, or 'all claims grounded' if passed]"
+    Feedback: [for each ungrounded claim: the claim → what signal is missing; "none" if passed]
 
     BRIEF
     Verdict: pass / fail
@@ -163,10 +188,12 @@ criteria_check_task:
 validation_verdict_task:
   description: >
     Take the nine criteria check results and produce the final
-    validation verdict for this email (iteration {iteration} of 5).
+    validation verdict for this email (iteration {iteration} of 10).
 
     LEAD CONTEXT
     - Lead pain: {lead_pain}
+    - Operational pain points: {operational_pain_points}
+    - Strategic pain points: {strategic_pain_points}
     - Headline service: {headline_service}
 
     RESEARCH REPORT:
@@ -181,14 +208,14 @@ validation_verdict_task:
     timing can pass both; manufactured urgency fails both.
 
     ITERATION LOGIC
-    - If iteration < 5 and verdict is fail: produce rewrite
+    - If iteration < 10 and verdict is fail: produce rewrite
       instructions. Be specific about what must change and what
       must be preserved. The drafter should not have to guess.
-    - If iteration >= 5: the loop ends regardless of verdict.
+    - If iteration >= 10: the loop ends regardless of verdict.
       If still failing, note the verdict as "max_iterations_reached",
       document the residual issues. The flow keeps the strongest draft.
 
-    REWRITE INSTRUCTIONS (if failed and iteration < 5)
+    REWRITE INSTRUCTIONS (if failed and iteration < 10)
     Blocking issues: the specific things that MUST change.
       Be surgical — name the sentence, name the fix.
     Preserve: the things that are working and must survive
@@ -203,7 +230,7 @@ validation_verdict_task:
     than causing the drafter to abandon what is working.
   expected_output: >
     VALIDATION RESULT
-    Iteration: {iteration} / 5
+    Iteration: {iteration} / 10
     Verdict: passed / failed / max_iterations_reached
 
     CRITERIA SUMMARY
@@ -224,7 +251,7 @@ validation_verdict_task:
     [Bulleted list of specific things that must change with
     the exact fix for each — empty if passed]
 
-    REWRITE DIRECTION (if failed and iteration < 5)
+    REWRITE DIRECTION (if failed and iteration < 10)
     [Single orienting sentence for the next draft]
 
     RESIDUAL ISSUES (if max_iterations_reached)

@@ -9,14 +9,20 @@ from leads_analyzer.paths import output_dir
 
 class PainPoint(BaseModel):
     description: str
-    urgency: str  # high / medium / low
+    urgency: str          # high / medium / low
     consequence: str
+    evidence_type: str    # "observed" | "inferred"
+    source_signal: str    # named public signal, or "inferred from [X]"
+    catalogue_relevance: str  # "maps to [service name]" | "outside catalogue"
 
 
 class StrategicPainPoint(BaseModel):
     description: str
-    urgency: str  # high / medium / low
+    urgency: str          # high / medium / low
     driver: str
+    evidence_type: str    # "observed" | "inferred"
+    source_signal: str    # named public signal, or "inferred from [X]"
+    catalogue_relevance: str  # "maps to [service name]" | "outside catalogue"
 
 
 class BuyerPainProfile(BaseModel):

@@ -1,15 +1,9 @@
-import sys
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 from crewai.flow import Flow, listen, start
 
-from leads_analyzer.catalogue import (
-    collect_pain_descriptions,
-    format_catalogue_for_prompt,
-    format_matches_for_prompt,
-    lookup_matching_services,
-)
+from leads_analyzer.catalogue import format_catalogue_for_prompt
 from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import EmailDrafterCrew
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import EmailValidatorCrew
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import PainPointsCrew
@@ -17,9 +11,10 @@ from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainRatingCre
 from leads_analyzer.crews.qualification_crew.qualification_crew import QualificationCrew
 from leads_analyzer.crews.researcher_crew.research_crew import ResearchCrew
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import ServiceMatchingCrew
-from leads_analyzer.env import load_env, missing_runtime_keys, pinecone_api_key, sender_identity
-from leads_analyzer.paths import SRC_DIR, output_dir
+from leads_analyzer.env import load_env, missing_runtime_keys, sender_identity
+from leads_analyzer.paths import output_dir
 from leads_analyzer.pipeline_logic import (
+    MAX_EMAIL_ITERATIONS,
     email_passes,
     email_quality_key,
     extract_research_report,
@@ -29,9 +24,6 @@ from leads_analyzer.pipeline_logic import (
     qualification_total,
     research_inputs,
 )
-
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
 
 
 class LeadsFlowState(BaseModel):
@@ -65,8 +57,6 @@ class LeadsFlowState(BaseModel):
     buyer_context: str = ""
     operational_pain_points: str = ""
     strategic_pain_points: str = ""
-    operational_pain_descriptions: list[str] = Field(default_factory=list)
-    strategic_pain_descriptions: list[str] = Field(default_factory=list)
     primary_trigger: str = ""
     messaging_angle: str = ""
     discovery_questions: list[str] = Field(default_factory=list)
@@ -110,7 +100,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
     Pipeline:
       research → qualify (gate) → pain points → pain rating
-        → service matching → draft email ↔ validate (loop ≤5) → save
+        → service matching → draft email ↔ validate (loop ≤10) → save
     """
 
     def _add_usage(self, usage) -> None:
@@ -130,6 +120,14 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if not self.state.sender_company:
             self.state.sender_company = identity["sender_company"]
 
+    def _load_service_catalogue(self) -> None:
+        """Use the caller's catalogue when supplied, otherwise the full 3GS catalogue."""
+        if self.state.service_catalogue.strip():
+            self.state.catalogue_source = "provided"
+        else:
+            self.state.service_catalogue = format_catalogue_for_prompt()
+            self.state.catalogue_source = "3gs_catalogue"
+
     @start()
     def research_lead(self):
         load_env()
@@ -141,10 +139,21 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 + ". Copy .env.example to .env and fill in the values."
             )
 
+        self._ensure_sender()
+        if not self.state.sender_name:
+            raise RuntimeError(
+                "SENDER_NAME is required to sign the outreach email. "
+                "Set it in .env or pass sender_name in the lead payload."
+            )
+
+        self._load_service_catalogue()
+        print(f"\n      Service catalogue source: {self.state.catalogue_source}")
+
         print(f"\n[1/7] Researching {self.state.company_name}...")
         result = ResearchCrew().crew().kickoff(inputs={
             "company_name": self.state.company_name,
             "company_website": self.state.company_website,
+            "service_catalogue": self.state.service_catalogue,
         })
         self._add_usage(result.token_usage)
         report = extract_research_report(result)
@@ -201,12 +210,6 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         self.state.primary_trigger = profile.primary_trigger
         self.state.messaging_angle = profile.messaging_angle
         self.state.discovery_questions = list(profile.discovery_questions or [])
-        self.state.operational_pain_descriptions = [
-            p.description.strip() for p in profile.operational_pain_points if p.description.strip()
-        ]
-        self.state.strategic_pain_descriptions = [
-            p.description.strip() for p in profile.strategic_pain_points if p.description.strip()
-        ]
         self.state.operational_pain_points = format_pain_lines(
             profile.operational_pain_points, "consequence"
         )
@@ -215,78 +218,18 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         )
         print("      Pain point analysis complete.")
 
-    def _resolve_service_catalogue(self) -> str:
-        if self.state.service_catalogue.strip():
-            self.state.catalogue_source = "provided"
-            return self.state.service_catalogue
-
-        local_catalogue = format_catalogue_for_prompt()
-        pain_descriptions = collect_pain_descriptions(
-            self.state.operational_pain_descriptions,
-            self.state.strategic_pain_descriptions,
-        )
-        if not pain_descriptions:
-            print("      No structured pain descriptions available; using the local 3GS catalogue.")
-            self.state.catalogue_source = "local_fallback"
-            return local_catalogue
-
-        if not pinecone_api_key():
-            print("      Pinecone API key not set; using the local 3GS catalogue.")
-            self.state.catalogue_source = "local_fallback"
-            return local_catalogue
-
-        try:
-            from embedding import embed
-            from pinecone_setup import _create_index, index_vector_count
-
-            pinecone_index = _create_index()
-            vector_count = index_vector_count(pinecone_index)
-            if vector_count == 0:
-                print(
-                    "      Pinecone index 3gs-knowledge-base is empty. "
-                    "Populate it with src/utils/save_product_catalogue.py. "
-                    "Using the local 3GS catalogue for this run."
-                )
-                self.state.catalogue_source = "local_fallback"
-                return local_catalogue
-            if vector_count is None:
-                print("      Could not confirm Pinecone index population; attempting similarity search.")
-
-            matches, source = lookup_matching_services(
-                pain_descriptions,
-                embed_fn=embed,
-                index=pinecone_index,
-            )
-            if source == "pinecone" and matches:
-                self.state.catalogue_source = "pinecone"
-                return format_matches_for_prompt(matches)
-
-            print(
-                "      No catalogue hits scored >= 0.30; using the local 3GS catalogue as fallback."
-            )
-            self.state.catalogue_source = "local_fallback"
-            return local_catalogue
-        except Exception as exc:
-            print(f"      Pinecone catalogue lookup failed ({exc}); using the local 3GS catalogue.")
-            self.state.catalogue_source = "local_fallback"
-            return local_catalogue
-
     @listen(analyze_pain_points)
     def rate_pain_points(self):
         if not self.state.qualified:
             return
 
         print("\n[4/7] Rating and prioritising pain points...")
-        self.state.service_catalogue = self._resolve_service_catalogue()
-        print(f"      Service catalogue source: {self.state.catalogue_source}")
-
         inputs = research_inputs(self.state)
         inputs.update({
             "buyer_context": self.state.buyer_context,
             "primary_trigger": self.state.primary_trigger,
             "operational_pain_points": self.state.operational_pain_points,
             "strategic_pain_points": self.state.strategic_pain_points,
-            "service_catalogue": self.state.service_catalogue,
         })
         result = PainRatingCrew().crew().kickoff(inputs=inputs)
         self._add_usage(result.token_usage)
@@ -321,7 +264,6 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "strategic_pain_points": self.state.strategic_pain_points,
             "buyer_context": self.state.buyer_context,
             "messaging_angle": self.state.messaging_angle,
-            "service_catalogue": self.state.service_catalogue,
             "lead_pain": self.state.lead_pain,
             "lead_pain_reasoning": self.state.lead_pain_reasoning,
         })
@@ -344,6 +286,58 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         )
         print(f"      Headline service: {self.state.headline_service}")
 
+    def _email_drafter_inputs(
+        self,
+        rewrite_feedback: str,
+        blocking_issues: list[str],
+        positive_notes: list[str],
+    ) -> dict:
+        """Lead context for the drafter, including tagged operational and strategic pains."""
+        return {
+            "company_name": self.state.company_name,
+            "contact_name": self.state.contact_name,
+            "contact_title": self.state.contact_title,
+            "industry": self.state.industry,
+            "recent_signals": self.state.recent_signals,
+            "research_report": self.state.research_report,
+            "buyer_context": self.state.buyer_context,
+            "primary_trigger": self.state.primary_trigger,
+            "lead_pain": self.state.lead_pain,
+            "operational_pain_points": self.state.operational_pain_points,
+            "strategic_pain_points": self.state.strategic_pain_points,
+            "headline_service": self.state.headline_service,
+            "lead_with_pitch": self.state.lead_with_pitch,
+            "messaging_angle": self.state.messaging_angle,
+            "notes": self.state.notes,
+            "sender_name": self.state.sender_name,
+            "sender_title": self.state.sender_title,
+            "sender_company": self.state.sender_company,
+            "rewrite_feedback": rewrite_feedback,
+            "blocking_issues": "\n".join(f"- {i}" for i in blocking_issues),
+            "positive_notes": "\n".join(f"- {n}" for n in positive_notes),
+        }
+
+    def _email_validator_inputs(self, email, iteration: int) -> dict:
+        """Lead context for the validator, including tagged operational and strategic pains."""
+        return {
+            "company_name": self.state.company_name,
+            "contact_name": self.state.contact_name,
+            "contact_title": self.state.contact_title,
+            "email_subject": email.subject_line,
+            "email_body": email.body,
+            "word_count": email.word_count,
+            "iteration": iteration,
+            "research_report": self.state.research_report,
+            "recent_signals": self.state.recent_signals,
+            "buyer_context": self.state.buyer_context,
+            "primary_trigger": self.state.primary_trigger,
+            "lead_pain": self.state.lead_pain,
+            "operational_pain_points": self.state.operational_pain_points,
+            "strategic_pain_points": self.state.strategic_pain_points,
+            "headline_service": self.state.headline_service,
+            "lead_with_pitch": self.state.lead_with_pitch,
+        }
+
     def _apply_draft(self, email, validation, iteration: int, passed: bool) -> None:
         self.state.email_subject = email.subject_line
         self.state.email_body = _normalise_dashes(email.body)
@@ -361,13 +355,6 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if not self.state.qualified:
             return
 
-        self._ensure_sender()
-        if not self.state.sender_name:
-            raise RuntimeError(
-                "SENDER_NAME is required before drafting outreach. "
-                "Set it in .env or pass sender_name in the lead payload."
-            )
-
         print("\n[6-7/7] Drafting and validating outreach email...")
 
         iteration = 1
@@ -379,48 +366,21 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         out = output_dir()
 
         while True:
-            print(f"         Iteration {iteration}/5 — drafting...")
-            draft_result = EmailDrafterCrew().crew().kickoff(inputs={
-                "company_name": self.state.company_name,
-                "contact_name": self.state.contact_name,
-                "contact_title": self.state.contact_title,
-                "industry": self.state.industry,
-                "recent_signals": self.state.recent_signals,
-                "research_report": self.state.research_report,
-                "buyer_context": self.state.buyer_context,
-                "primary_trigger": self.state.primary_trigger,
-                "lead_pain": self.state.lead_pain,
-                "headline_service": self.state.headline_service,
-                "lead_with_pitch": self.state.lead_with_pitch,
-                "messaging_angle": self.state.messaging_angle,
-                "notes": self.state.notes,
-                "sender_name": self.state.sender_name,
-                "sender_title": self.state.sender_title,
-                "sender_company": self.state.sender_company,
-                "rewrite_feedback": rewrite_feedback,
-                "blocking_issues": "\n".join(f"- {i}" for i in blocking_issues),
-                "positive_notes": "\n".join(f"- {n}" for n in positive_notes),
-            })
+            print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — drafting...")
+            draft_result = EmailDrafterCrew().crew().kickoff(inputs=self._email_drafter_inputs(
+                rewrite_feedback,
+                blocking_issues,
+                positive_notes,
+            ))
             self._add_usage(draft_result.token_usage)
             email = draft_result.pydantic
             if email is None:
                 raise RuntimeError("Email drafter crew did not return a structured OutreachEmail.")
 
-            print(f"         Iteration {iteration}/5 — validating...")
-            validation_result = EmailValidatorCrew().crew().kickoff(inputs={
-                "company_name": self.state.company_name,
-                "contact_name": self.state.contact_name,
-                "contact_title": self.state.contact_title,
-                "email_subject": email.subject_line,
-                "email_body": email.body,
-                "word_count": email.word_count,
-                "iteration": iteration,
-                "research_report": self.state.research_report,
-                "recent_signals": self.state.recent_signals,
-                "lead_pain": self.state.lead_pain,
-                "headline_service": self.state.headline_service,
-                "lead_with_pitch": self.state.lead_with_pitch,
-            })
+            print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — validating...")
+            validation_result = EmailValidatorCrew().crew().kickoff(
+                inputs=self._email_validator_inputs(email, iteration)
+            )
             self._add_usage(validation_result.token_usage)
             validation = validation_result.pydantic
             if validation is None:
@@ -446,7 +406,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 print(f"         Passed on iteration {iteration}.")
                 break
 
-            if iteration >= 5:
+            if iteration >= MAX_EMAIL_ITERATIONS:
                 assert best_snapshot is not None
                 self._apply_draft(
                     best_snapshot["email"],
@@ -509,7 +469,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             out / "outreach_email.md",
             f"# Outreach Email — {self.state.contact_name} @ {self.state.company_name}\n\n"
             f"**Validation:** {validation_note}  \n"
-            f"**Iteration:** {self.state.email_iteration}/5  \n"
+            f"**Iteration:** {self.state.email_iteration}/{MAX_EMAIL_ITERATIONS}  \n"
             f"**Hook source:** {self.state.email_hook_source}  \n"
             f"**Word count:** {self.state.email_word_count}\n\n"
             f"---\n\n"

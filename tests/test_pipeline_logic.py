@@ -1,5 +1,8 @@
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
+
+import yaml
 
 from leads_analyzer.catalogue import (
     collect_pain_descriptions,
@@ -12,15 +15,19 @@ from leads_analyzer.crews.email_validator_crew.email_validator_crew import (
     CriteriaCheck,
     ValidationResult,
 )
+from leads_analyzer.crews.pain_points_crew.pain_points_crew import PainPoint
 from leads_analyzer.crews.qualification_crew.qualification_crew import (
     CriterionScore,
     LeadScore,
 )
+from leads_analyzer.flows.leads_flow import LeadsAnalyzerFlow
 from leads_analyzer.pipeline_logic import (
+    MAX_EMAIL_ITERATIONS,
     email_passes,
     email_quality_key,
     extract_research_report,
     format_cost_summary,
+    format_pain_lines,
     is_deepseek_peak,
     is_qualified,
     qualification_total,
@@ -271,3 +278,117 @@ def test_pinecone_api_key_accepts_both_env_names(monkeypatch):
     assert get_pinecone_api_key() == "legacy-key"
     monkeypatch.setenv("PINECONE_API_KEY", "canonical-key")
     assert get_pinecone_api_key() == "canonical-key"
+
+
+def test_pain_lines_keep_evidence_and_catalogue_tags():
+    pain = PainPoint(
+        description="Leads go cold",
+        urgency="high",
+        consequence="lost revenue",
+        evidence_type="observed",
+        source_signal="SDR job posting",
+        catalogue_relevance="outside catalogue",
+    )
+    assert format_pain_lines([pain], "consequence") == (
+        "- Leads go cold [urgency: high] [evidence: observed — SDR job posting] "
+        "[catalogue: outside catalogue] — consequence: lost revenue"
+    )
+
+
+def test_flow_loads_full_catalogue_unless_one_is_provided():
+    flow = LeadsAnalyzerFlow()
+    flow._load_service_catalogue()
+    assert flow.state.service_catalogue == format_catalogue_for_prompt()
+    assert flow.state.catalogue_source == "3gs_catalogue"
+
+    custom = LeadsAnalyzerFlow()
+    custom.state.service_catalogue = "Custom service"
+    custom._load_service_catalogue()
+    assert custom.state.service_catalogue == "Custom service"
+    assert custom.state.catalogue_source == "provided"
+
+
+def _crew_yaml(crew_name: str, filename: str) -> dict:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "leads_analyzer"
+        / "crews"
+        / crew_name
+        / "config"
+        / filename
+    )
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_validator_prompts_state_the_iteration_limit():
+    prompts = _crew_yaml("email_validator_crew", "tasks.yaml")
+    text = str(prompts["criteria_check_task"]) + str(prompts["validation_verdict_task"])
+    assert f"of {MAX_EMAIL_ITERATIONS})" in text
+    assert f"{{iteration}} / {MAX_EMAIL_ITERATIONS}" in text
+    assert "of 5)" not in text
+    assert "{iteration} / 5" not in text
+
+
+def test_drafter_and_validator_see_tagged_pain_lists():
+    tagged_operational = (
+        "- Leads go cold [urgency: high] [evidence: observed — SDR job posting] "
+        "[catalogue: outside catalogue] — consequence: lost revenue"
+    )
+    tagged_strategic = (
+        "- Cross-border licensing is slowing launch [urgency: high] "
+        "[evidence: inferred — inferred from expansion notes] "
+        "[catalogue: maps to Fintech Market Access™] — driver: growth"
+    )
+    flow = LeadsAnalyzerFlow()
+    flow.state.operational_pain_points = tagged_operational
+    flow.state.strategic_pain_points = tagged_strategic
+    flow.state.lead_pain = "Leads go cold"
+    email = SimpleNamespace(subject_line="Subject", body="Body", word_count=160)
+
+    drafter_inputs = flow._email_drafter_inputs("", [], [])
+    validator_inputs = flow._email_validator_inputs(email, 1)
+    for inputs in (drafter_inputs, validator_inputs):
+        assert inputs["operational_pain_points"] == tagged_operational
+        assert inputs["strategic_pain_points"] == tagged_strategic
+        assert "[evidence: observed — SDR job posting]" in inputs["operational_pain_points"]
+        assert "[catalogue: outside catalogue]" in inputs["operational_pain_points"]
+        assert "[evidence: inferred — inferred from expansion notes]" in inputs["strategic_pain_points"]
+        assert "[catalogue: maps to Fintech Market Access™]" in inputs["strategic_pain_points"]
+
+    drafter_tasks = str(_crew_yaml("email_drafter_crew", "tasks.yaml"))
+    validator_tasks = str(_crew_yaml("email_validator_crew", "tasks.yaml"))
+    for text in (drafter_tasks, validator_tasks):
+        assert "{operational_pain_points}" in text
+        assert "{strategic_pain_points}" in text
+
+    drafter_placeholders = set()
+    for section in _crew_yaml("email_drafter_crew", "tasks.yaml").values():
+        drafter_placeholders.update(_placeholders(section))
+    for section in _crew_yaml("email_drafter_crew", "agents.yaml").values():
+        drafter_placeholders.update(_placeholders(section))
+    missing_drafter = drafter_placeholders - set(drafter_inputs)
+    assert missing_drafter == set()
+
+    validator_placeholders = set()
+    for section in _crew_yaml("email_validator_crew", "tasks.yaml").values():
+        validator_placeholders.update(_placeholders(section))
+    for section in _crew_yaml("email_validator_crew", "agents.yaml").values():
+        validator_placeholders.update(_placeholders(section))
+    missing_validator = validator_placeholders - set(validator_inputs)
+    assert missing_validator == set()
+
+
+def _placeholders(value) -> set[str]:
+    import re
+
+    found: set[str] = set()
+    if isinstance(value, dict):
+        for item in value.values():
+            found.update(_placeholders(item))
+    elif isinstance(value, list):
+        for item in value:
+            found.update(_placeholders(item))
+    elif isinstance(value, str):
+        found.update(re.findall(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", value))
+    return found

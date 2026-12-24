@@ -6,8 +6,7 @@ from leads_analyzer.catalogue import format_catalogue_for_prompt
 from leads_analyzer.env import load_env, missing_runtime_keys, sender_identity
 from leads_analyzer.flows.leads_flow import LeadsAnalyzerFlow
 
-# Local 3GS catalogue, used when a caller wants to inspect the default offering list.
-# The flow loads this same catalogue if Pinecone lookup is unavailable or empty.
+# Full 3GS catalogue. The flow uses this unless the lead supplies its own.
 DEFAULT_SERVICE_CATALOGUE = format_catalogue_for_prompt()
 
 
@@ -41,18 +40,17 @@ def _run_flow(lead: dict) -> None:
 def kickoff():
     """Run the full leads analysis and outreach pipeline with a sample lead."""
     lead = {
-        "company_name": "Paystack",
-        "company_website": "https://paystack.com",
-        "contact_name": "Shola Akinlade",
+        "company_name": "Wakanow",
+        "company_website": "https://www.wakanow.com",
+        "contact_name": "Adebayo Adedeji",
         "contact_title": "CEO",
-        "industry": "Fintech / Payments",
+        "industry": "Travels",
         "employee_count": "200-500",
         "annual_revenue": "$10M-$50M",
         "location": "Lagos, Nigeria",
-        "funding_stage": "Acquired (Stripe, 2020)",
+        "funding_stage": "",
         "notes": "",
         "threshold": 60,
-        "service_catalogue": "",
     }
     _run_flow(lead)
 

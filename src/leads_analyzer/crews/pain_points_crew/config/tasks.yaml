@@ -21,6 +21,13 @@ buyer_context_task:
     use search tools only to confirm a fact that the report leaves open):
     {research_report}
 
+    OUR SERVICE CATALOGUE — for context only
+    {service_catalogue}
+
+    Use the catalogue to notice which pressures and KPIs matter most for
+    the analysts who come after you. Do not name our services in the
+    portrait, and do not force a connection that is not genuinely there.
+
     Produce:
     1. A 3-5 sentence portrait of what life looks like from this buyer's
        chair right now — their role pressures, what they own, and what
@@ -65,12 +72,35 @@ operational_pain_task:
     - The consequence if it goes unaddressed (cost, delay, lost revenue,
       team strain)
     - Urgency: high / medium / low
+    - Evidence type — be honest:
+        observed: directly evidenced by a named public signal (press
+          release, job posting, news item, product launch, funding
+          announcement). Name the exact signal.
+        inferred: logically derived from observed signals but not
+          directly stated anywhere. Describe what you inferred from
+          and why the inference is reasonable.
+      If you cannot name a specific public signal, it is inferred —
+      do not mark something as observed just because it sounds plausible.
+
+    OUR SERVICE CATALOGUE
+    {service_catalogue}
+
+    Research through this lens: actively look for the operational pains
+    that map to a service in the catalogue above, and prioritise
+    surfacing those first. You may still include a genuine pain that
+    falls outside the catalogue — real pains matter even when we cannot
+    solve them — but mark it clearly as outside catalogue rather than
+    blending it in silently. Do not force a catalogue connection that is
+    not genuinely there.
   expected_output: >
     A list of 3-5 operational pain points. For each:
     - Pain: one sharp sentence naming the specific friction
     - Root cause: one sentence on why it exists now
     - Consequence: one sentence on what it costs them
     - Urgency: high / medium / low
+    - Evidence type: observed | inferred
+    - Source signal: [exact signal name] | inferred from [X]
+    - Catalogue relevance: maps to [service name] | outside catalogue
   agent: operational_pain_analyst
 
 strategic_pain_task:
@@ -99,12 +129,35 @@ strategic_pain_task:
     - The external driver (market, competitive, regulatory, economic)
     - The internal gap that makes it hard to respond
     - Urgency: high / medium / low
+    - Evidence type — be honest:
+        observed: directly evidenced by a named public signal (press
+          release, news item, regulatory filing, funding announcement,
+          executive statement). Name the exact signal.
+        inferred: logically derived from observed signals but not
+          directly stated. Describe what you inferred from and why
+          the inference holds.
+      If you cannot name a specific public signal, it is inferred.
+
+    OUR SERVICE CATALOGUE
+    {service_catalogue}
+
+    Research through this lens: actively look for the strategic
+    challenges that map to a service in the catalogue above, and
+    prioritise surfacing those first. You may still include a genuine
+    strategic challenge that falls outside the catalogue — real
+    boardroom-level problems matter even when we cannot solve them — but
+    mark it clearly as outside catalogue rather than blending it in
+    silently. Do not force a catalogue connection that is not genuinely
+    there.
   expected_output: >
     A list of 2-4 strategic pain points. For each:
     - Challenge: one sharp sentence on the strategic problem
     - Driver: one sentence on the external force creating it
     - Internal gap: one sentence on why they struggle to respond
     - Urgency: high / medium / low
+    - Evidence type: observed | inferred
+    - Source signal: [exact signal name] | inferred from [X]
+    - Catalogue relevance: maps to [service name] | outside catalogue
   agent: strategic_pain_analyst
 
 pain_points_synthesis_task:
@@ -118,6 +171,13 @@ pain_points_synthesis_task:
     today. Then craft a messaging angle and a set of discovery questions
     that would open that pain up in a first conversation.
 
+    When multiple pains compete for primary_trigger, prefer the one
+    flagged as catalogue-relevant — it gives the messaging angle somewhere
+    real to go. This is directional, not a hard filter: a genuinely
+    urgent pain outside the catalogue can still win if nothing else comes
+    close, but say so explicitly in the messaging_angle so it's clear
+    we're leading with something we can't yet back with a named service.
+
     The profile should read as if written for a salesperson about to
     walk into a first call. It should help them speak the buyer's
     language, reference their world, and ask the questions that unlock
@@ -129,9 +189,13 @@ pain_points_synthesis_task:
     - buyer_context: the buyer portrait and emotional mode in third
       person (synthesised from buyer_context_task)
     - operational_pain_points: list of pain points, each with description,
-      urgency (high/medium/low), and consequence
+      urgency (high/medium/low), consequence, evidence_type (observed|inferred),
+      source_signal, and catalogue_relevance (maps to [service name] |
+      outside catalogue), copied from the earlier tasks
     - strategic_pain_points: list of pain points, each with description,
-      urgency (high/medium/low), and driver
+      urgency (high/medium/low), driver, evidence_type (observed|inferred),
+      source_signal, and catalogue_relevance (maps to [service name] |
+      outside catalogue), copied from the earlier tasks
     - primary_trigger: the single most urgent pain likely to drive buying
       intent right now, in 1-2 sentences
     - messaging_angle: how to frame our value in the language of their
