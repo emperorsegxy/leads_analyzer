@@ -51,6 +51,7 @@ class QualificationCrew:
         return Agent(
             config=self.agents_config["icp_analyst"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -58,6 +59,7 @@ class QualificationCrew:
         return Agent(
             config=self.agents_config["signals_analyst"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -65,6 +67,7 @@ class QualificationCrew:
         return Agent(
             config=self.agents_config["lead_qualifier"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @task

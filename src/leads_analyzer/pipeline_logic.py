@@ -234,6 +234,8 @@ def research_inputs(state: Any) -> dict[str, Any]:
         "research_report": state.research_report,
         "citation_notes": getattr(state, "citation_notes", "") or "",
         "fact_conflicts": getattr(state, "fact_conflicts", "") or "",
+        "today": getattr(state, "today", "") or "",
+        "recency_notes": getattr(state, "recency_notes", "") or "",
         "notes": state.notes,
         "threshold": state.threshold,
         "service_catalogue": state.service_catalogue,

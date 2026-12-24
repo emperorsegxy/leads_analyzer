@@ -37,6 +37,7 @@ class ServiceMatchingCrew:
         return Agent(
             config=self.agents_config["catalogue_analyst"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -44,6 +45,7 @@ class ServiceMatchingCrew:
         return Agent(
             config=self.agents_config["fit_scorer"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -51,6 +53,7 @@ class ServiceMatchingCrew:
         return Agent(
             config=self.agents_config["solutions_consultant"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @task

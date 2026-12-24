@@ -1,6 +1,7 @@
 company_profile_task:
   description: >
-    Research {company_name} and produce a structured company overview.
+    Today is {today}. Research {company_name} and produce a structured
+    company overview.
 
     Find and document:
     - Full legal name and any known trade names or brands
@@ -37,6 +38,17 @@ company_profile_task:
     - If you interpret a fact rather than quoting it, mark the line
       [inference: what you inferred from].
 
+    DATE RULES
+    - Every time-sensitive claim — funding, investment, expansion,
+      launch, hire, partnership, office opening — needs a date or
+      as-of period on the same line: [date: YYYY-MM-DD or YYYY-MM]
+      or [as-of: early 2023 / Q1 2025].
+    - A bare year such as "in 2023" still counts as a date; write it
+      explicitly rather than leaving the event undated.
+    - If you cannot find a date, mark the claim
+      [undated: not confirmed recent]. Do not call it recent.
+    - Compare each date with {today}. Older than 12 months is stale.
+
     OUR SERVICE CATALOGUE — for context only, not to be repeated verbatim
     in the profile
     {service_catalogue}
@@ -52,16 +64,19 @@ company_profile_task:
     HQ location, all operational geographies, primary and secondary
     industries, employee count range, growth stage, and a brief description.
     Format as clearly labelled fields, not prose. Each key fact must end
-    with [source: URL or named source] or [unverified]. End with a short
-    "Service-Relevant Signals" note on anything observed that echoes a
-    catalogue trigger, or "none observed." Label any interpreted signal
+    with [source: URL or named source] or [unverified]. Time-sensitive
+    claims also need [date: ...] or [as-of: ...], or
+    [undated: not confirmed recent] if no date can be found. End with a
+    short "Service-Relevant Signals" note on anything observed that echoes
+    a catalogue trigger, or "none observed." Each of those signals needs
+    a date or as-of period and a source. Label any interpreted signal
     as [inference: ...]. If employee count, location, or industry conflicts
     with the lead-supplied facts, list both values.
   agent: lead_researcher
 
 financial_research_task:
   description: >
-    Estimate the annual revenue range for {company_name} using publicly
+    Today is {today}. Estimate the annual revenue range for {company_name} using publicly
     available signals. Do not fabricate figures — only use evidence you
     can cite.
 
@@ -92,6 +107,10 @@ financial_research_task:
       estimate [unverified].
     - Industry-multiple reasoning is an inference: mark it
       [inference: ...].
+    - Funding rounds, investments, and other time-sensitive financial
+      events need a date or as-of period on the same line as the source.
+      If no date can be found, mark the event
+      [undated: not confirmed recent].
 
     OUR SERVICE CATALOGUE — for context only
     {service_catalogue}
@@ -106,14 +125,15 @@ financial_research_task:
     and a one-sentence rationale for the range. Each figure and signal
     must carry [source: URL or named source] or [unverified]. Flag if no
     reliable signals could be found. Flag any conflict with the
-    lead-supplied employee count or revenue. End with a short
+    lead-supplied employee count or revenue. Funding and investment
+    events must include a date or as-of period. End with a short
     "Service-Relevant Signals" note on anything observed that echoes a
-    catalogue trigger, or "none observed."
+    catalogue trigger, or "none observed." Date each of those signals.
   agent: financial_analyst
 
 services_research_task:
   description: >
-    Map the complete product and service portfolio of {company_name}.
+    Today is {today}. Map the complete product and service portfolio of {company_name}.
 
     Research and document:
     - All named products, platforms, or service lines
@@ -136,6 +156,9 @@ services_research_task:
     - Review complaints are observations. A need for reputation work is
       an inference: mark it [inference: based on the cited reviews].
       Do not write "explicit need" unless a public source actually says so.
+    - Partnerships, launches, and other time-sensitive findings need a
+      date or as-of period on the same line. If no date can be found,
+      mark the line [undated: not confirmed recent].
 
     OUR SERVICE CATALOGUE — for context only
     {service_catalogue}
@@ -152,15 +175,16 @@ services_research_task:
     notable integrations or certifications. Use a structured list format.
     Each item must carry [source: URL or named source] or [unverified].
     End with a short "Service-Relevant Signals" note on anything directly
-    observed that echoes a catalogue trigger, or "none observed." Label
-    interpretations as inferences.
+    observed that echoes a catalogue trigger, or "none observed." Date
+    each of those signals, or mark it undated. Label interpretations as
+    inferences.
   agent: services_analyst
 
 research_report_task:
   description: >
-    Compile the outputs from the company profile, financial, and services
-    research into a single, polished company intelligence report for
-    {company_name}.
+    Today is {today}. Compile the outputs from the company profile,
+    financial, and services research into a single, polished company
+    intelligence report for {company_name}.
 
     The report must be structured with clearly labelled sections and must
     not introduce any new claims — only synthesise what was found in the
@@ -169,7 +193,9 @@ research_report_task:
     Highlight any gaps where information could not be confirmed. Also
     compile a Service-Relevant Signals section from the notes surfaced in
     the company, financial, and services research above — do not introduce
-    anything new there either.
+    anything new there either. Keep each signal's date or as-of period.
+    If a time-sensitive claim elsewhere in the report has a date, keep
+    that date on the same line. Do not drop dates while compiling.
 
     LEAD-SUPPLIED FACTS
     - Employees: {employee_count}
@@ -190,6 +216,8 @@ research_report_task:
     - If signals contradict each other — for example hiring posts and a
       claim of growing without extra hiring — flag the contradiction
       instead of smoothing it over.
+    - Time-sensitive claims keep a date or as-of period. If an earlier
+      event has no date, mark it [undated: not confirmed recent].
   expected_output: >
     A complete company intelligence report in markdown with the following
     sections:
@@ -201,15 +229,17 @@ research_report_task:
     6. Key Differentiators (each sourced)
     7. Research Gaps (anything that could not be confirmed)
     8. Service-Relevant Signals (compiled from the earlier tasks, or
-       "none observed"; inferences labelled)
+       "none observed"; each signal dated or marked undated; inferences
+       labelled)
     9. Lead vs Research Conflicts (both values, or "none detected")
     10. Sources (the URLs and named sources used)
   agent: lead_researcher
 
 recent_signals_task:
   description: >
-    Search for the most recent public signals about {company_name} covering
-    roughly the last 6–12 months.
+    Today is {today}. Search for the most recent public signals about
+    {company_name} covering roughly the last 6–12 months before {today}.
+    Judge recency against {today}, not against the article's own wording.
 
     Look for:
     - Funding announcements or investment news
@@ -223,10 +253,17 @@ recent_signals_task:
     Use the company website ({company_website}), Google News, TechCrunch,
     LinkedIn, and job boards as sources.
 
-    CITATION RULES
-    - The summary must name the source of each signal: a URL or a named
-      outlet, filing, job board, or company page.
-    - If a signal has no source, say it is unverified.
+    CITATION AND DATE RULES
+    - Every signal needs a date or as-of period AND a source link (URL).
+      Put both on the same line: [date: YYYY-MM-DD or YYYY-MM] or
+      [as-of: early 2023 / Q1 2025] and [source: https://...].
+    - A named outlet without a URL is not enough for a recent trigger.
+    - If a signal has no source link, mark it [unverified].
+    - If a signal has no date or as-of period, mark it
+      [undated: not confirmed recent]. Do not call it recent.
+    - Compare each date with {today}. If the event is older than 12
+      months, label it stale. Do not describe 2018 funding or a 2023
+      expansion plan as recent news in {today}.
     - Do not turn reviews or hiring posts into an "explicit need".
       Label interpretations as inferences.
     - If recent signals contradict the research report, say so.
@@ -242,14 +279,16 @@ recent_signals_task:
     to something we can act on.
   expected_output: >
     A JSON object with a single key "recent_signals" whose value is a
-    2–4 sentence plain-English summary of the most significant recent
-    developments for {company_name}. Focus on signals that suggest
+    bullet list of the most significant developments for {company_name}.
+    One signal per line. Each line must include the claim, a date or
+    as-of period, and a source URL. Focus on signals that suggest
     urgency, growth, or change — things a sales team would want to
-    reference in an outreach email. Include the source URL or named
-    source for each signal. If a signal has no source, mark it
-    unverified. Example format:
-    {"recent_signals": "Paystack launched business accounts in Q1 2025
-    [source: https://paystack.com/blog] and is hiring in Kenya and Ghana
-    [source: LinkedIn jobs]."}
+    reference in an outreach email. If a signal has no source URL, mark
+    it unverified. If it has no date, mark it undated and not confirmed
+    recent. Do not call a signal recent unless its date is within 12
+    months of {today}. Example format:
+    {"recent_signals": "- Paystack launched business accounts
+    [date: 2025-03] [source: https://paystack.com/blog]\n- Hiring in
+    Kenya and Ghana [as-of: 2026-11] [source: https://linkedin.com/jobs]"}
   agent: lead_researcher
   context: [research_report_task]

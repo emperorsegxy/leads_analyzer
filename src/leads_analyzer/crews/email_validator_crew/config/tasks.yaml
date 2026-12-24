@@ -1,8 +1,10 @@
 criteria_check_task:
   description: >
-    Evaluate the email below against nine quality criteria. For each
-    criterion, identify the specific line or pattern that determined
-    your verdict — do not give general impressions.
+    Today is {today}. Evaluate the email below against nine quality
+    criteria. For each criterion, identify the specific line or pattern
+    that determined your verdict — do not give general impressions.
+    Judge recency against {today} and the signal dates, not only against
+    the research text.
 
     EMAIL UNDER REVIEW (iteration {iteration} of 10)
     ---
@@ -37,6 +39,13 @@ criteria_check_task:
     {citation_notes}
     {fact_conflicts}
 
+    SIGNAL RECENCY
+    {recency_notes}
+    Today is {today}. A signal is confirmed recent only when it has a
+    source link and a date or as-of period within 12 months of {today}.
+    Undated signals are not confirmed recent. The research report is not
+    authoritative about recency if it called old news recent.
+
     CRITERIA — evaluate each one independently.
 
     BLOCKING CRITERIA (a fail here fails the email):
@@ -70,14 +79,27 @@ criteria_check_task:
     If fact_conflicts lists a field such as employee count, the email
     fails GROUNDED if it asserts either figure as settled.
 
+    OLD NEWS PRESENTED AS CURRENT:
+    Judge timing against {today} and the date or as-of period on the
+    supporting signal, not against whether the research called the
+    signal recent. If the email presents a stale event as current —
+    for example a 2018 investment or a 2023 expansion plan written as
+    "your recent raise" or "as you expand" — GROUNDED fails. If the
+    supporting signal is undated, it is not confirmed recent, and using
+    it as a current fact also fails. A historical mention passes only
+    when the email dates the event and does not frame it as happening
+    now.
+
     Pass: every bare assertion traces to a sourced public signal, every
     unverified or inferred claim is framed as a hypothesis or question,
-    no disputed figure is stated as settled, and the named pain is
-    consistent with {lead_pain}.
+    no disputed figure is stated as settled, no stale or undated event
+    is presented as current, and the named pain is consistent with
+    {lead_pain}.
     Fail: quote each failing claim, state whether it is an unsourced
     assertion, an unverified report claim stated as fact, an unhedged
-    inference, a disputed figure, or a pain that does not match the
-    lead context, and specify the fix.
+    inference, a disputed figure, old news presented as current, an
+    undated signal used as a current trigger, or a pain that does not
+    match the lead context, and specify the fix.
 
     2. BRIEF
     Count the body words. The body must be 150–200 words.
@@ -98,10 +120,17 @@ criteria_check_task:
     expansion, launch, hiring wave, market window, or compounding stage
     problem named on a sourced line in the research report or recent
     signals. An [unverified] or inferred timing claim does not count.
-    Pass: the email ties the pain to a current, evidenced situation.
-    Fail: no time context, or urgency is invented ("act now", "limited
-    spots", fake deadlines). Do not fail an email merely for mentioning
-    a real, sourced time context.
+    "Now" means within 12 months of {today}. The supporting signal must
+    carry a date or as-of period. Undated signals are not confirmed
+    recent. A stale event cannot make the email urgent, even if the
+    research summary called it recent.
+    Pass: the email ties the pain to a current, evidenced situation
+    dated against {today}.
+    Fail: no time context, urgency is invented ("act now", "limited
+    spots", fake deadlines), or the only timing hook is stale or
+    undated news presented as current. Do not fail an email merely for
+    mentioning a real, sourced, dated time context from the last 12
+    months.
 
     6. STYLE
     A single occurrence of any banned word or phrase is a fail:
@@ -205,8 +234,9 @@ criteria_check_task:
 
 validation_verdict_task:
   description: >
-    Take the nine criteria check results and produce the final
-    validation verdict for this email (iteration {iteration} of 10).
+    Today is {today}. Take the nine criteria check results and produce
+    the final validation verdict for this email (iteration {iteration}
+    of 10). Recency is judged against {today} and the signal dates.
 
     LEAD CONTEXT
     - Lead pain: {lead_pain}
@@ -220,9 +250,15 @@ validation_verdict_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+
+    SIGNAL RECENCY
+    {recency_notes}
     GROUNDED fails if the email states an [unverified] report claim as
-    fact, treats an [inference: ...] as a finding, or asserts a disputed
-    lead-vs-research figure as settled.
+    fact, treats an [inference: ...] as a finding, asserts a disputed
+    lead-vs-research figure as settled, or presents old or undated news
+    as current. Judge that against {today} and the signal dates, not
+    only against research wording that may itself have called old news
+    recent. URGENT fails if the only timing hook is stale or undated.
 
     OVERALL PASS RULE
     Blocking criteria: grounded, brief, on_business, specific, urgent, style.

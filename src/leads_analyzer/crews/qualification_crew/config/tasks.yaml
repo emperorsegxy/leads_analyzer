@@ -1,8 +1,9 @@
 icp_and_growth_task:
   description: >
-    Evaluate this lead against two scoring criteria: icp_fit and
-    growth_indicators. Each criterion is scored 0–20. Use the scoring
-    anchors below so the same evidence produces the same band on every run.
+    Today is {today}. Evaluate this lead against two scoring criteria:
+    icp_fit and growth_indicators. Each criterion is scored 0–20. Use the
+    scoring anchors below so the same evidence produces the same band on
+    every run. Judge "recent" against {today}.
 
     IDEAL CUSTOMER PROFILE
     We sell 3GS Network commercial services: growth visibility, commercial
@@ -36,6 +37,12 @@ icp_and_growth_task:
     listed as disputed, do not score as if either the lead input or the
     research figure were settled.
 
+    SIGNAL RECENCY
+    {recency_notes}
+    A growth signal counts as recent only when it has a source link and a
+    date or as-of period within 12 months of {today}. Undated signals are
+    not confirmed recent. Stale news is dated, not current momentum.
+
     icp_fit (0–20):
     - 0–5: outside the ICP (wrong industry, no commercial motion, or
       unreachable buying process)
@@ -61,9 +68,10 @@ icp_and_growth_task:
 
 signals_analysis_task:
   description: >
-    Evaluate this lead against two scoring criteria: budget_signal and
-    timing_signal. Each criterion is scored 0–20. Use the scoring anchors
-    below so the same evidence produces the same band on every run.
+    Today is {today}. Evaluate this lead against two scoring criteria:
+    budget_signal and timing_signal. Each criterion is scored 0–20. Use
+    the scoring anchors below so the same evidence produces the same band
+    on every run. Judge timing against {today}.
 
     LEAD
     - Company: {company_name}
@@ -81,6 +89,13 @@ signals_analysis_task:
     {fact_conflicts}
     Treat [unverified] claims as unconfirmed. Treat [inference: ...] as
     inferences. If a field is disputed, do not pick one side silently.
+
+    SIGNAL RECENCY
+    {recency_notes}
+    Score timing_signal from dated, sourced events within 12 months of
+    {today}. A 2018 raise or a 2023 expansion plan is stale as of {today}.
+    Undated signals are not confirmed recent and cannot support a high
+    timing score.
 
     budget_signal (0–20):
     - 0–5: no evidence they can fund a paid engagement
@@ -104,7 +119,8 @@ signals_analysis_task:
 
 qualification_score_task:
   description: >
-    Evaluate this lead and produce a final qualification score.
+    Today is {today}. Evaluate this lead and produce a final qualification
+    score. Use {recency_notes} when judging whether a signal is current.
 
     LEAD
     - Company: {company_name}

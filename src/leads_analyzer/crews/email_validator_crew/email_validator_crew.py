@@ -55,6 +55,7 @@ class EmailValidatorCrew:
         return Agent(
             config=self.agents_config["criteria_checker"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -62,6 +63,7 @@ class EmailValidatorCrew:
         return Agent(
             config=self.agents_config["validation_judge"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @task
