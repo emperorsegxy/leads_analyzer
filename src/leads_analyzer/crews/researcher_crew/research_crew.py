@@ -5,6 +5,7 @@ from crewai.project import CrewBase, agent, crew, task
 from crewai_tools import SerperDevTool, ScrapeWebsiteTool
 
 from leads_analyzer.paths import output_dir
+from leads_analyzer.research_quality import research_report_citation_guardrail
 
 
 class RecentSignals(BaseModel):
@@ -68,6 +69,7 @@ class ResearchCrew:
         return Task(
             config=self.tasks_config["research_report_task"],  # type: ignore[index]
             output_file=str(output_dir() / "research_report.md"),
+            guardrail=research_report_citation_guardrail,
         )
 
     @task

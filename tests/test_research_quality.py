@@ -1,0 +1,213 @@
+from types import SimpleNamespace
+
+from leads_analyzer.flows.leads_flow import LeadsAnalyzerFlow
+from leads_analyzer.pipeline_logic import research_inputs
+from leads_analyzer.research_quality import (
+    detect_contradictions,
+    detect_lead_research_conflicts,
+    employee_spans_conflict,
+    parse_employee_span,
+    research_report_citation_guardrail,
+    review_research,
+)
+
+
+WAKANOW_REPORT = """# Company intelligence report
+
+## Company Overview
+Wakanow.com Limited, founded in 2008, based in Lagos. Online travel company, scale-up stage, about 51–200 employees.
+
+## Geographic Presence
+Nigeria, plus Ghana, Sierra Leone, Liberia, Gambia, Côte d'Ivoire, Benin, Cameroon, Senegal, UAE, UK, US and Saudi Arabia.
+
+## Industries Served
+Online travel.
+
+## Revenue Range
+- Low: ~$35M (FY2024, ₦53.54bn)
+- Mid: ~$43M (FY2025, ₦65.21bn)
+- High: ~$55M (projected FY2026)
+Confidence: medium. Figures are self-reported.
+
+## Products & Services
+- Consumer travel: flights, stays, holidays, visas, Umrah, Pay Small Small, WakaPoints, Prime Club
+- Kalabash54 travel fintech: super-app, prepaid cards, wallets, merchant payment gateway
+- B2B: affiliates, corporate travel, channel partnerships
+
+## Key Differentiators
+- Uses Lufthansa Group's NDC
+- Authorised by Saudi Arabia to issue Umrah visas
+- Multi-entity structure and local currency payments
+
+## Research Gaps
+- No audited accounts, customer counts, booking volumes or independent analyst estimates
+
+## Service-Relevant Signals
+- Expanding into several countries
+- Hiring for fintech partnerships
+- Negative customer service reviews on third-party sites
+- Operations getting more complex as service lines grow
+- Explicit need for improved reputation management
+- Growing without extra hiring
+"""
+
+WAKANOW_LEAD = {
+    "company_name": "Wakanow",
+    "employee_count": "200-500",
+    "annual_revenue": "$10M-$50M",
+    "location": "Lagos, Nigeria",
+    "industry": "Travels",
+}
+
+
+def test_unsourced_key_claims_are_marked_unverified():
+    reviewed = review_research(WAKANOW_REPORT, lead=WAKANOW_LEAD)
+    assert "51–200 employees. [unverified]" in reviewed.report
+    assert "Founded in 2008" not in reviewed.report or "[unverified]" in reviewed.report
+    assert any("51–200 employees" in claim for claim in reviewed.unverified_claims)
+    assert "Research Quality Checks" in reviewed.report
+    assert "Unverified Claims" in reviewed.report
+
+
+def test_sourced_claims_keep_their_source_and_are_not_marked_unverified():
+    report = """## Company Overview
+Wakanow.com Limited, founded in 2008 [source: https://www.wakanow.com/en/about-us].
+About 51–200 employees [source: LinkedIn company page].
+"""
+    reviewed = review_research(report, lead=WAKANOW_LEAD)
+    assert "[source: https://www.wakanow.com/en/about-us]" in reviewed.report
+    assert "About 51–200 employees [source: LinkedIn company page]" in reviewed.report
+    assert "About 51–200 employees [source: LinkedIn company page] [unverified]" not in reviewed.report
+    assert "https://www.wakanow.com/en/about-us" in reviewed.sources
+    assert "LinkedIn company page" in reviewed.sources
+
+
+def test_research_gaps_are_not_rewritten_as_unverified_facts():
+    reviewed = review_research(WAKANOW_REPORT, lead=WAKANOW_LEAD)
+    gaps = reviewed.report.split("## Research Gaps", 1)[1].split("## Service-Relevant Signals", 1)[0]
+    assert "[unverified]" not in gaps
+
+
+def test_wakanow_headcount_conflict_is_surfaced():
+    conflicts = detect_lead_research_conflicts(WAKANOW_LEAD, WAKANOW_REPORT)
+    employee = [item for item in conflicts if item.field == "employee_count"]
+    assert employee
+    assert employee[0].lead_value == "200-500"
+    assert "51" in employee[0].research_value
+    reviewed = review_research(WAKANOW_REPORT, lead=WAKANOW_LEAD)
+    assert "Employee count" in reviewed.fact_conflicts
+    assert "200-500" in reviewed.fact_conflicts
+    assert "disputed" in reviewed.fact_conflicts
+    assert "Lead vs Research Conflicts" in reviewed.report
+
+
+def test_overlapping_contained_headcount_is_not_a_conflict():
+    assert parse_employee_span("200-500") == (200, 500)
+    assert parse_employee_span("about 51–200 employees") == (51, 200)
+    assert employee_spans_conflict((200, 500), (51, 200)) is True
+    assert employee_spans_conflict((51, 200), (80, 120)) is False
+    assert employee_spans_conflict((200, 500), (200, 500)) is False
+
+
+def test_overlapping_revenue_is_not_flagged_as_a_conflict():
+    conflicts = detect_lead_research_conflicts(WAKANOW_LEAD, WAKANOW_REPORT)
+    assert all(item.field != "annual_revenue" for item in conflicts)
+
+
+def test_inferences_are_labelled_and_hiring_contradiction_is_flagged():
+    reviewed = review_research(
+        WAKANOW_REPORT,
+        lead=WAKANOW_LEAD,
+        recent_signals="Wakanow is hiring for fintech partnerships.",
+    )
+    assert "Explicit need for improved reputation management" in reviewed.report
+    assert "[inference:" in reviewed.report
+    contradictions = detect_contradictions(reviewed.report, reviewed.recent_signals)
+    assert any("without extra hiring" in item for item in contradictions)
+    assert "Contradiction:" in reviewed.fact_conflicts
+    assert "[unverified]" in reviewed.recent_signals
+
+
+def test_citation_guardrail_marks_an_unsourced_report():
+    ok, annotated = research_report_citation_guardrail(SimpleNamespace(raw=WAKANOW_REPORT))
+    assert ok is True
+    assert "[unverified]" in annotated
+    empty_ok, message = research_report_citation_guardrail(SimpleNamespace(raw="  "))
+    assert empty_ok is False
+    assert "empty" in message.lower()
+
+
+def test_review_research_is_stable_when_run_twice():
+    first = review_research(WAKANOW_REPORT, lead=WAKANOW_LEAD)
+    second = review_research(first.report, lead=WAKANOW_LEAD)
+    assert second.report.count("## Research Quality Checks") == 1
+    assert "51–200 employees. [unverified]" in second.report
+    assert "51–200 employees. [unverified] [unverified]" not in second.report
+    assert "Employee count" in second.fact_conflicts
+
+
+def test_research_and_later_crew_placeholders_are_supplied():
+    import re
+    from pathlib import Path
+
+    def placeholders(crew_name: str) -> set[str]:
+        found: set[str] = set()
+        root = Path(__file__).resolve().parents[1] / "src" / "leads_analyzer" / "crews" / crew_name / "config"
+        for filename in ("tasks.yaml", "agents.yaml"):
+            text = (root / filename).read_text(encoding="utf-8")
+            found.update(re.findall(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", text))
+        return found
+
+    research_inputs_supplied = {
+        "company_name",
+        "company_website",
+        "service_catalogue",
+        "employee_count",
+        "annual_revenue",
+        "location",
+        "industry",
+        "funding_stage",
+        "notes",
+    }
+    assert placeholders("researcher_crew") <= research_inputs_supplied
+
+    flow = LeadsAnalyzerFlow()
+    later = set(research_inputs(flow.state))
+    later.update({
+        "buyer_context",
+        "primary_trigger",
+        "operational_pain_points",
+        "strategic_pain_points",
+        "lead_pain",
+        "lead_pain_reasoning",
+        "messaging_angle",
+        "service_catalogue",
+    })
+    for crew_name in (
+        "qualification_crew",
+        "pain_points_crew",
+        "pain_rating_crew",
+        "service_matching_crew",
+    ):
+        missing = placeholders(crew_name) - later
+        assert missing == set(), f"{crew_name} missing inputs: {missing}"
+
+
+def test_downstream_inputs_include_citation_and_conflict_notes():
+    flow = LeadsAnalyzerFlow()
+    flow.state.company_name = "Wakanow"
+    flow.state.employee_count = "200-500"
+    flow.state.research_report = "report"
+    flow.state.citation_notes = "Unverified claims are marked [unverified]."
+    flow.state.fact_conflicts = "Employee count is disputed."
+    inputs = research_inputs(flow.state)
+    assert inputs["citation_notes"] == flow.state.citation_notes
+    assert inputs["fact_conflicts"] == flow.state.fact_conflicts
+    assert inputs["employee_count"] == "200-500"
+
+    email = SimpleNamespace(subject_line="Subject", body="Body", word_count=160)
+    drafter = flow._email_drafter_inputs("", [], [])
+    validator = flow._email_validator_inputs(email, 1)
+    for payload in (drafter, validator):
+        assert payload["citation_notes"] == flow.state.citation_notes
+        assert payload["fact_conflicts"] == flow.state.fact_conflicts

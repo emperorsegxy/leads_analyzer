@@ -24,6 +24,7 @@ from leads_analyzer.pipeline_logic import (
     qualification_total,
     research_inputs,
 )
+from leads_analyzer.research_quality import review_research
 
 
 class LeadsFlowState(BaseModel):
@@ -47,6 +48,8 @@ class LeadsFlowState(BaseModel):
 
     # ── Research ─────────────────────────────────────────────────────
     research_report: str = ""
+    citation_notes: str = ""
+    fact_conflicts: str = ""
 
     # ── Qualification ─────────────────────────────────────────────────
     qualified: bool = False
@@ -154,23 +157,46 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "company_name": self.state.company_name,
             "company_website": self.state.company_website,
             "service_catalogue": self.state.service_catalogue,
+            "employee_count": self.state.employee_count,
+            "annual_revenue": self.state.annual_revenue,
+            "location": self.state.location,
+            "industry": self.state.industry,
+            "funding_stage": self.state.funding_stage,
+            "notes": self.state.notes,
         })
         self._add_usage(result.token_usage)
         report = extract_research_report(result)
         if not report.strip():
             raise RuntimeError("Research crew did not return a research report.")
-        self.state.research_report = report
-        report_path = output_dir() / "research_report.md"
-        report_path.write_text(report, encoding="utf-8")
 
         signals = ""
         if result.pydantic is not None:
             signals = getattr(result.pydantic, "recent_signals", "") or ""
         if not signals:
             signals = result.raw or ""
-        self.state.recent_signals = signals
+
+        quality = review_research(
+            report=report,
+            recent_signals=signals,
+            lead={
+                "company_name": self.state.company_name,
+                "employee_count": self.state.employee_count,
+                "annual_revenue": self.state.annual_revenue,
+                "location": self.state.location,
+                "industry": self.state.industry,
+            },
+        )
+        self.state.research_report = quality.report
+        self.state.recent_signals = quality.recent_signals
+        self.state.citation_notes = quality.citation_notes
+        self.state.fact_conflicts = quality.fact_conflicts
+        report_path = output_dir() / "research_report.md"
+        report_path.write_text(quality.report, encoding="utf-8")
         print("      Research complete. Recent signals discovered.")
         print(f"      Signals: {self.state.recent_signals[:120]}...")
+        if quality.conflicts or quality.contradictions:
+            print("      Research quality flags:")
+            print(f"      {self.state.fact_conflicts}")
 
     @listen(research_lead)
     def qualify_lead(self):
@@ -300,6 +326,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "industry": self.state.industry,
             "recent_signals": self.state.recent_signals,
             "research_report": self.state.research_report,
+            "citation_notes": self.state.citation_notes,
+            "fact_conflicts": self.state.fact_conflicts,
             "buyer_context": self.state.buyer_context,
             "primary_trigger": self.state.primary_trigger,
             "lead_pain": self.state.lead_pain,
@@ -329,6 +357,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "iteration": iteration,
             "research_report": self.state.research_report,
             "recent_signals": self.state.recent_signals,
+            "citation_notes": self.state.citation_notes,
+            "fact_conflicts": self.state.fact_conflicts,
             "buyer_context": self.state.buyer_context,
             "primary_trigger": self.state.primary_trigger,
             "lead_pain": self.state.lead_pain,
@@ -502,7 +532,9 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             f"## Services to Avoid\n{avoid}\n\n"
             f"## Lead-With Pitch\n{self.state.lead_with_pitch}\n\n"
             f"## Recommendation Reasoning\n{self.state.recommendation_reasoning}\n\n"
-            f"## Catalogue Source\n{self.state.catalogue_source}\n",
+            f"## Catalogue Source\n{self.state.catalogue_source}\n\n"
+            f"## Research Citation Notes\n{self.state.citation_notes}\n\n"
+            f"## Lead vs Research Conflicts\n{self.state.fact_conflicts}\n",
         )
 
         cost_summary = format_cost_summary(

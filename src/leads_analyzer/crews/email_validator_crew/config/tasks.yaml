@@ -29,8 +29,13 @@ criteria_check_task:
     and a catalogue tag. Use those tags when applying the GROUNDED
     observed/inferred standards below.
 
-    RESEARCH REPORT (authoritative source for factual claims):
+    RESEARCH REPORT (fact-check against this report; a line is
+    authoritative only when it carries a URL or [source: ...]):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
 
     CRITERIA — evaluate each one independently.
 
@@ -39,27 +44,39 @@ criteria_check_task:
     1. GROUNDED
     Check every specific factual claim against the research report and
     recent signals: launches, expansion, hiring, funding, partnerships,
-    revenue, timing. Apply two distinct standards:
+    revenue, timing. The research report is not automatically true.
+    Apply these standards:
 
-    OBSERVED claims (stated as facts):
-    Must trace to a specific named public signal in the research report
-    or recent signals. Buyer context, lead pain, primary trigger, and
-    pitch are our own analysis, not evidence. If the only support is an
-    inference or assumption, it fails — regardless of whether it is
-    probably true.
+    SOURCED claims (stated as facts):
+    Must trace to a research-report or recent-signals line that carries
+    a URL or [source: named source]. Buyer context, lead pain, primary
+    trigger, and pitch are our own analysis, not evidence. If the only
+    support is an [unverified] line, an inference, or an assumption, it
+    fails — regardless of whether it is probably true. Presence in the
+    report without a source is not enough.
+
+    UNVERIFIED report lines:
+    A claim marked [unverified] may appear in the email only with
+    hedging, or not at all. Stating it as fact fails.
 
     INFERRED claims (framed as hypotheses or questions):
     Must be framed with hedging language ("signals suggest...", "are you
     finding that...", "typically this means...", "based on your
-    expansion into..."). An inferred pain stated as a bare assertion —
-    "your team does X", "you have no Y" — fails even if the inference
-    is reasonable.
+    expansion into..."). An inferred pain, or a report line marked
+    [inference: ...], stated as a bare assertion — "your team does X",
+    "you have no Y" — fails even if the inference is reasonable.
 
-    Pass: every bare assertion traces to a named public signal, every
-    inferred claim is framed as a hypothesis or question, and the named
-    pain is consistent with {lead_pain}.
+    DISPUTED lead vs research facts:
+    If fact_conflicts lists a field such as employee count, the email
+    fails GROUNDED if it asserts either figure as settled.
+
+    Pass: every bare assertion traces to a sourced public signal, every
+    unverified or inferred claim is framed as a hypothesis or question,
+    no disputed figure is stated as settled, and the named pain is
+    consistent with {lead_pain}.
     Fail: quote each failing claim, state whether it is an unsourced
-    assertion, an unhedged inference, or a pain that does not match the
+    assertion, an unverified report claim stated as fact, an unhedged
+    inference, a disputed figure, or a pain that does not match the
     lead context, and specify the fix.
 
     2. BRIEF
@@ -79,7 +96,8 @@ criteria_check_task:
     5. URGENT
     Urgency means a credible, sourced reason this matters now: a current
     expansion, launch, hiring wave, market window, or compounding stage
-    problem named in the research report or recent signals.
+    problem named on a sourced line in the research report or recent
+    signals. An [unverified] or inferred timing claim does not count.
     Pass: the email ties the pain to a current, evidenced situation.
     Fail: no time context, or urgency is invented ("act now", "limited
     spots", fake deadlines). Do not fail an email merely for mentioning
@@ -198,6 +216,13 @@ validation_verdict_task:
 
     RESEARCH REPORT:
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    GROUNDED fails if the email states an [unverified] report claim as
+    fact, treats an [inference: ...] as a finding, or asserts a disputed
+    lead-vs-research figure as settled.
 
     OVERALL PASS RULE
     Blocking criteria: grounded, brief, on_business, specific, urgent, style.

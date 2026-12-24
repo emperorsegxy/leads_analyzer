@@ -21,6 +21,14 @@ buyer_context_task:
     use search tools only to confirm a fact that the report leaves open):
     {research_report}
 
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    A sourced claim may be used as fact. An [unverified] claim is not
+    established. An [inference: ...] is not a finding. If headcount or
+    another field is disputed, do not build the buyer portrait on one
+    side of the conflict.
+
     OUR SERVICE CATALOGUE — for context only
     {service_catalogue}
 
@@ -65,6 +73,13 @@ operational_pain_task:
     RESEARCH REPORT (ground every claim in this report or the lead fields;
     use search tools only to confirm a fact that the report leaves open):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    Mark a pain as observed only when it traces to a sourced public
+    signal. An [unverified] report line is not enough. If signals in the
+    report contradict each other, do not collapse them into one pain.
 
     For each pain point identify:
     - What the pain is (concrete, specific)
@@ -124,6 +139,13 @@ strategic_pain_task:
     use search tools only to confirm a fact that the report leaves open):
     {research_report}
 
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    Mark a challenge as observed only when it traces to a sourced public
+    signal. Treat [inference: ...] lines as inferences. If the report
+    flags a contradiction, keep that contradiction visible.
+
     For each strategic challenge identify:
     - What the challenge is at a business level
     - The external driver (market, competitive, regulatory, economic)
@@ -166,7 +188,9 @@ pain_points_synthesis_task:
     challenges into a complete B2B Buyer Pain Profile for {company_name}.
 
     Do not introduce new claims. Compile and sharpen what the other
-    agents found. Identify the single most urgent pain — the one most
+    agents found. Keep observed pains tied to sourced signals. If a
+    pain rests on an unverified report line or a disputed lead field,
+    mark it inferred. Identify the single most urgent pain — the one most
     likely to make this buyer pick up the phone or reply to an email
     today. Then craft a messaging angle and a set of discovery questions
     that would open that pain up in a first conversation.
