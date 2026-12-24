@@ -441,3 +441,112 @@ def test_recency_notes_do_not_repeat_the_same_stale_signal():
     issues = _gate(email, recent_signals=signals, extra_context=notes)
     assert len(issues) == 1
     assert any("Carlyle" in issue or "2018" in issue for issue in issues)
+
+
+ZENVORA_COMPANY = "Zenvora Logistics"
+ZENVORA_CONTACT = "Folake Adeniran"
+ZENVORA_SIGNALS = """
+- Zenvora Logistics launched a fulfilment hub in Accra [date: 2026-10-12] [source: https://news.example/zenvora-accra]
+- Zenvora Logistics announced a Jumia partnership for last-mile delivery [date: 2026-09-03] [source: https://news.example/zenvora-jumia]
+- Zenvora Logistics opened a Lagos sorting centre [date: 2026-08-18] [source: https://news.example/zenvora-lagos]
+- Zenvora Logistics raised a Series B in 2021 [source: https://news.example/zenvora-series-b]
+- Zenvora Logistics opened a Nairobi hub in 2022 [source: https://news.example/zenvora-nairobi]
+- Zenvora Logistics is hiring warehouse supervisors [source: https://jobs.example/zenvora-warehouse]
+- Zenvora Logistics offers open API access for merchants [source: https://docs.example/zenvora-api]
+"""
+ZENVORA_REPORT = """# Company intelligence report
+
+## Company Overview
+Zenvora Logistics is a West African fulfilment company based in Lagos.
+
+## Leadership
+Folake Adeniran was appointed Chief Operating Officer in May 2023 [source: https://news.example/zenvora-coo]
+
+## Service-Relevant Signals
+- Zenvora Logistics launched a fulfilment hub in Accra [date: 2026-10-12] [source: https://news.example/zenvora-accra]
+- Zenvora Logistics announced a Jumia partnership for last-mile delivery [date: 2026-09-03] [source: https://news.example/zenvora-jumia]
+- Zenvora Logistics opened a Lagos sorting centre [date: 2026-08-18] [source: https://news.example/zenvora-lagos]
+"""
+ZENVORA_B3 = (
+    "Hi Folake,\n\n"
+    "I noticed Zenvora is currently hiring warehouse supervisors, which suggests "
+    "fulfilment volumes are rising.\n\n"
+    "Would you be open to a 20-minute call?"
+)
+
+
+def _zenvora_gate(email: str, **kwargs):
+    payload = {
+        "recent_signals": ZENVORA_SIGNALS,
+        "report": ZENVORA_REPORT,
+        "today": TODAY,
+        "company_name": ZENVORA_COMPANY,
+        "contact_name": ZENVORA_CONTACT,
+        "sender_name": SENDER_NAME,
+        "sender_company": SENDER_COMPANY,
+    }
+    payload.update(kwargs)
+    return email_recency_issues(email, **payload)
+
+
+def test_undated_hiring_hook_with_role_terms_is_rejected():
+    issues = _zenvora_gate(ZENVORA_B3)
+    assert issues
+    assert any("warehouse supervisors" in issue.lower() or "hiring" in issue.lower() for issue in issues)
+
+
+def test_good_zenvora_emails_using_recent_signals_are_not_rejected():
+    goods = [
+        (
+            "Hi Folake,\n\n"
+            "The Accra fulfilment hub launch in October looks like a useful moment "
+            "to compare notes on coverage.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        (
+            "Hi Folake,\n\n"
+            "The Jumia partnership announced in September is a strong operational hook.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        (
+            "Hi Folake,\n\n"
+            "Since the Lagos sorting centre opened in August, volumes may be spreading "
+            "across more sites.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+    ]
+    for email in goods:
+        assert _zenvora_gate(email) == []
+
+
+def test_bad_zenvora_emails_still_return_issues():
+    bads = {
+        "series": (
+            "Hi Folake,\n\n"
+            "Your recent Series B gives Zenvora room to invest in coverage tooling.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        "nairobi": (
+            "Hi Folake,\n\n"
+            "As you expand the Nairobi hub, partner coverage is getting harder to see.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        "api": (
+            "Hi Folake,\n\n"
+            "I saw Zenvora just launched open API access for merchants.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        "appointment": (
+            "Hi Folake,\n\n"
+            "Congratulations on your recent appointment as Chief Operating Officer.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        "series_with_recent": (
+            "Hi Folake,\n\n"
+            "The Accra launch is timely, and your recent Series B should help fund "
+            "the next stage.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+    }
+    for email in bads.values():
+        assert _zenvora_gate(email)

@@ -122,6 +122,10 @@ PLACE_TOKENS = {
     "gambia", "benin", "kenya", "accra", "london", "dubai", "ivoire",
     "cote", "cairo", "nairobi", "johannesburg", "paris", "berlin",
 }
+# Current-framing words are not distinctive subject terms.
+FRAMING_TOKENS = {
+    "currently", "recently", "ongoing", "underway", "today",
+}
 # Capitalised only because they start a sentence or are ordinary titles.
 # They are not entities, amounts, or places.
 SENTENCE_WORDS = {
@@ -508,6 +512,39 @@ def distinctive_hook_tokens(text: str) -> set[str]:
     }
 
 
+def subject_term_tokens(text: str) -> set[str]:
+    """Distinctive role or object terms from a signal, excluding event words.
+
+    Examples are warehouse and supervisors. Event words such as open, hire,
+    hiring, launch, and partnership do not count, and neither do generic or
+    ordinary words.
+    """
+    tokens: set[str] = set()
+    normalized = normalize_text(_claim_text(text))
+    for token in normalized.split():
+        if (
+            not token
+            or token in STOPWORDS
+            or token in GENERIC_TOKENS
+            or token in ORDINARY_TOKENS
+            or token in SENTENCE_WORDS
+            or token in MONTHS
+            or token in FRAMING_TOKENS
+            or _is_event_term(token)
+            or _is_amount_token(token)
+            or token.isdigit()
+            or (len(token) < 4 and token not in SHORT_TOKENS)
+        ):
+            continue
+        tokens.add(token)
+    return tokens
+
+
+def match_tokens(text: str) -> set[str]:
+    """Tokens that can show an email is using a specific stale or undated signal."""
+    return distinctive_hook_tokens(text) | subject_term_tokens(text)
+
+
 def hook_tokens(text: str) -> set[str]:
     """Tokens that can tie an email to a specific stale or undated signal.
 
@@ -645,8 +682,8 @@ def _email_mentions_signal(
 ) -> bool:
     ignore = ignore_tokens or set()
     supported = recent_supported or set()
-    email_tokens = distinctive_hook_tokens(email) - ignore
-    signal_tokens = distinctive_hook_tokens(signal.text) - ignore
+    email_tokens = match_tokens(email) - ignore
+    signal_tokens = match_tokens(signal.text) - ignore
     overlap = (signal_tokens & email_tokens) - supported
     return bool(overlap)
 
@@ -739,7 +776,7 @@ def email_recency_issues(
     recent_supported: set[str] = set()
     for signal in facts:
         if signal.status == "recent":
-            recent_supported |= distinctive_hook_tokens(signal.text)
+            recent_supported |= match_tokens(signal.text)
     recent_supported -= ignore
     for signal in facts:
         if signal.status == "recent":
