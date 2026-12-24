@@ -69,6 +69,11 @@ service_opportunity_task:
     OUR SERVICE CATALOGUE
     {service_catalogue}
 
+    HARD RULE: When naming matching services, you may only use service
+    names that appear verbatim in the OUR SERVICE CATALOGUE section
+    above. Do not invent, rename, or infer service names. If no service
+    in the catalogue addresses a pain, write "none".
+
     SCORING CRITERIA — rate each pain on three dimensions (each 1–10):
 
     service_fit (1–10): do we have a service in our catalogue that

@@ -1,10 +1,8 @@
-import re
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 from crewai.flow import Flow, listen, start
 
-from embedding import embed
 from leads_analyzer.crews.researcher_crew.research_crew import ResearchCrew
 from leads_analyzer.crews.qualification_crew.qualification_crew import QualificationCrew
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import PainPointsCrew
@@ -12,7 +10,7 @@ from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainRatingCre
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import ServiceMatchingCrew
 from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import EmailDrafterCrew
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import EmailValidatorCrew
-from pinecone_setup import _create_index
+from leads_analyzer.services.catalogue import load_service_catalogue
 
 
 class LeadsFlowState(BaseModel):
@@ -73,14 +71,6 @@ class LeadsFlowState(BaseModel):
     total_requests: int = 0
 
 
-def extract_description(log_string: str) -> str:
-    # Matches starting with '- ', captures everything up to ' [urgency:'
-    match = re.search(r"^-\s+(.*?)\s+\[urgency:", log_string)
-    if match:
-        return match.group(1)
-    return ""
-
-
 class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     """
     End-to-end leads analysis and cold outreach flow.
@@ -98,10 +88,13 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
     @start()
     def research_lead(self):
+        self.state.service_catalogue = load_service_catalogue()
+
         print(f"\n[1/7] Researching {self.state.company_name}...")
         result = ResearchCrew().crew().kickoff(inputs={
             "company_name": self.state.company_name,
             "company_website": self.state.company_website,
+            "service_catalogue": self.state.service_catalogue,
         })
         self._add_usage(result.token_usage)
         # Research report is written to file by research_report_task
@@ -156,6 +149,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "funding_stage": self.state.funding_stage,
             "recent_signals": self.state.recent_signals,
             "notes": self.state.notes,
+            "service_catalogue": self.state.service_catalogue,
         })
         self._add_usage(result.token_usage)
         profile = result.pydantic
@@ -179,50 +173,6 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             return
 
         print(f"\n[4/7] Rating and prioritising pain points...")
-        """
-            generate service catalogue using pain points(strategic and operational) to run
-            a similarity search on pinecone(vectordb)
-        """
-
-        operational_pain_points = [
-            extract_description(p)
-            for p in self.state.operational_pain_points.split("\n")
-        ]
-
-        print(operational_pain_points)
-
-        embedded_operational_pain_points = [
-            embed([p])
-            for p in operational_pain_points
-        ]
-
-        print(embedded_operational_pain_points)
-
-        possibly_matching_services = []
-
-        pinecone_index = _create_index()
-
-        score_floor = 0.30
-
-        for pain in embedded_operational_pain_points:
-            query_response = pinecone_index.query(vector=pain, top_k=5, include_metadata=True)
-            matches = query_response.matches
-            hits = [m for m in matches if m.score >= score_floor]
-            possibly_matching_services.extend([h.metadata for h in hits])
-
-
-        def stringify_dict(d):
-            stringified_d = ""
-            for key, value in d.items():
-                stringified_d += f"{key}: {value}\n"
-            return stringified_d
-
-        service_catalogue = "\n\n".join([stringify_dict(service) for service in possibly_matching_services])
-
-        print(f"\n  Service catalogue analysis complete.")
-        print(service_catalogue)
-
-        self.state.service_catalogue = service_catalogue
 
         result = PainRatingCrew().crew().kickoff(inputs={
             "company_name": self.state.company_name,
@@ -256,7 +206,6 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         print(f"\n[5/7] Matching services to lead pain...")
 
-        print(f"\nFrom Service Matching Flow. here's the service catalogue {self.state.service_catalogue}")
         result = ServiceMatchingCrew().crew().kickoff(inputs={
             "company_name": self.state.company_name,
             "contact_name": self.state.contact_name,
@@ -272,9 +221,6 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "messaging_angle": self.state.messaging_angle,
             "service_catalogue": self.state.service_catalogue,
         })
-
-
-
         self._add_usage(result.token_usage)
         recommendation = result.pydantic
 

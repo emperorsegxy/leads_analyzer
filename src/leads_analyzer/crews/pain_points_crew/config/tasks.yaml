@@ -63,6 +63,17 @@ operational_pain_task:
           and why the inference is reasonable.
       If you cannot name a specific public signal, it is inferred —
       do not mark something as observed just because it sounds plausible.
+
+    OUR SERVICE CATALOGUE
+    {service_catalogue}
+
+    Research through this lens: actively look for the operational pains
+    that map to a service in the catalogue above, and prioritise
+    surfacing those first. You may still include a genuine pain that
+    falls outside the catalogue — real pains matter even when we cannot
+    solve them — but mark it clearly as outside catalogue rather than
+    blending it in silently. Do not force a catalogue connection that is
+    not genuinely there.
   expected_output: >
     A list of 3-5 operational pain points. For each:
     - Pain: one sharp sentence naming the specific friction
@@ -71,6 +82,7 @@ operational_pain_task:
     - Urgency: high / medium / low
     - Evidence type: observed | inferred
     - Source signal: [exact signal name] | inferred from [X]
+    - Catalogue relevance: maps to [service name] | outside catalogue
   agent: operational_pain_analyst
 
 strategic_pain_task:
@@ -103,6 +115,18 @@ strategic_pain_task:
           directly stated. Describe what you inferred from and why
           the inference holds.
       If you cannot name a specific public signal, it is inferred.
+
+    OUR SERVICE CATALOGUE
+    {service_catalogue}
+
+    Research through this lens: actively look for the strategic
+    challenges that map to a service in the catalogue above, and
+    prioritise surfacing those first. You may still include a genuine
+    strategic challenge that falls outside the catalogue — real
+    boardroom-level problems matter even when we cannot solve them — but
+    mark it clearly as outside catalogue rather than blending it in
+    silently. Do not force a catalogue connection that is not genuinely
+    there.
   expected_output: >
     A list of 2-4 strategic pain points. For each:
     - Challenge: one sharp sentence on the strategic problem
@@ -111,6 +135,7 @@ strategic_pain_task:
     - Urgency: high / medium / low
     - Evidence type: observed | inferred
     - Source signal: [exact signal name] | inferred from [X]
+    - Catalogue relevance: maps to [service name] | outside catalogue
   agent: strategic_pain_analyst
 
 pain_points_synthesis_task:
@@ -123,6 +148,13 @@ pain_points_synthesis_task:
     likely to make this buyer pick up the phone or reply to an email
     today. Then craft a messaging angle and a set of discovery questions
     that would open that pain up in a first conversation.
+
+    When multiple pains compete for primary_trigger, prefer the one
+    flagged as catalogue-relevant — it gives the messaging angle somewhere
+    real to go. This is directional, not a hard filter: a genuinely
+    urgent pain outside the catalogue can still win if nothing else comes
+    close, but say so explicitly in the messaging_angle so it's clear
+    we're leading with something we can't yet back with a named service.
 
     The profile should read as if written for a salesperson about to
     walk into a first call. It should help them speak the buyer's

@@ -15,8 +15,16 @@ catalogue_mapping_task:
     OUR SERVICE CATALOGUE
     {service_catalogue}
 
+    HARD RULE — read this before doing anything else:
+    You may ONLY work with the service names listed verbatim in the
+    OUR SERVICE CATALOGUE section above. You must not invent, combine,
+    rename, or generalise any service into a new name. If a pain has
+    no matching service in the catalogue above, mark it as unaddressed
+    — do not create a service that sounds like it would fit. The
+    catalogue is fixed. Your job is to map honestly within it.
+
     For each service that maps to a pain:
-    - Name the service
+    - Name the service (copied exactly from the catalogue — no paraphrasing)
     - Name the specific pain(s) it addresses from the profile above
     - Explain in one sentence why the connection is genuine — not
       superficial, not forced
@@ -86,12 +94,21 @@ service_recommendation_task:
     - Messaging angle: {messaging_angle}
     - Buyer context: {buyer_context}
 
+    HARD RULE — read this before doing anything else:
+    You may ONLY recommend services from the scored shortlist you were
+    handed by the previous task. Every service name in your output must
+    appear verbatim in that shortlist. You must not introduce a new
+    service name, invent a better-sounding alternative, or generalise
+    a shortlisted service into a different name. If the shortlist is
+    weak or contains no strong match, say so honestly — that is a more
+    useful output than a fabricated recommendation.
+
     Your job:
     1. Pick the single headline service — the one to lead with in the
        first conversation. It must be the sharpest nexus between their
-       most urgent pain and our highest-fit, highest-impact service.
-       If two services are close, pick the one that earns the meeting
-       fastest, not the biggest deal.
+       most urgent pain and our highest-fit, highest-impact service from
+       the shortlist. If two services are close, pick the one that earns
+       the meeting fastest, not the biggest deal.
 
     2. Keep the shortlist to a maximum of 3 services total (including
        the headline). These are the services worth mentioning if the
