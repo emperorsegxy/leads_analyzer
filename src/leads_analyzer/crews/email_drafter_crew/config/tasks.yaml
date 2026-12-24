@@ -12,6 +12,8 @@ hook_research_task:
     - Buyer context: {buyer_context}
     - Primary trigger: {primary_trigger}
     - Lead pain we are addressing: {lead_pain}
+    - Operational pain points: {operational_pain_points}
+    - Strategic pain points: {strategic_pain_points}
     - Notes: {notes}
 
     RESEARCH REPORT (sourced intelligence — prefer facts from here over
@@ -63,6 +65,8 @@ email_draft_task:
     FULL CONTEXT
     - Contact: {contact_name}, {contact_title} at {company_name}
     - Lead pain we are addressing: {lead_pain}
+    - Operational pain points: {operational_pain_points}
+    - Strategic pain points: {strategic_pain_points}
     - Service we are leading with: {headline_service}
     - Pitch angle: {lead_with_pitch}
     - Messaging angle: {messaging_angle}
@@ -179,6 +183,11 @@ email_review_task:
     sure it sounds like a human wrote it, that it respects the
     recipient's time, and that it gives them a real reason to clear
     their calendar — not just hit reply out of mild curiosity.
+
+    LEAD CONTEXT
+    - Lead pain we are addressing: {lead_pain}
+    - Operational pain points: {operational_pain_points}
+    - Strategic pain points: {strategic_pain_points}
 
     RESEARCH REPORT (the authoritative source — grade all factual claims
     in the email against what is explicitly stated here):

@@ -286,6 +286,58 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         )
         print(f"      Headline service: {self.state.headline_service}")
 
+    def _email_drafter_inputs(
+        self,
+        rewrite_feedback: str,
+        blocking_issues: list[str],
+        positive_notes: list[str],
+    ) -> dict:
+        """Lead context for the drafter, including tagged operational and strategic pains."""
+        return {
+            "company_name": self.state.company_name,
+            "contact_name": self.state.contact_name,
+            "contact_title": self.state.contact_title,
+            "industry": self.state.industry,
+            "recent_signals": self.state.recent_signals,
+            "research_report": self.state.research_report,
+            "buyer_context": self.state.buyer_context,
+            "primary_trigger": self.state.primary_trigger,
+            "lead_pain": self.state.lead_pain,
+            "operational_pain_points": self.state.operational_pain_points,
+            "strategic_pain_points": self.state.strategic_pain_points,
+            "headline_service": self.state.headline_service,
+            "lead_with_pitch": self.state.lead_with_pitch,
+            "messaging_angle": self.state.messaging_angle,
+            "notes": self.state.notes,
+            "sender_name": self.state.sender_name,
+            "sender_title": self.state.sender_title,
+            "sender_company": self.state.sender_company,
+            "rewrite_feedback": rewrite_feedback,
+            "blocking_issues": "\n".join(f"- {i}" for i in blocking_issues),
+            "positive_notes": "\n".join(f"- {n}" for n in positive_notes),
+        }
+
+    def _email_validator_inputs(self, email, iteration: int) -> dict:
+        """Lead context for the validator, including tagged operational and strategic pains."""
+        return {
+            "company_name": self.state.company_name,
+            "contact_name": self.state.contact_name,
+            "contact_title": self.state.contact_title,
+            "email_subject": email.subject_line,
+            "email_body": email.body,
+            "word_count": email.word_count,
+            "iteration": iteration,
+            "research_report": self.state.research_report,
+            "recent_signals": self.state.recent_signals,
+            "buyer_context": self.state.buyer_context,
+            "primary_trigger": self.state.primary_trigger,
+            "lead_pain": self.state.lead_pain,
+            "operational_pain_points": self.state.operational_pain_points,
+            "strategic_pain_points": self.state.strategic_pain_points,
+            "headline_service": self.state.headline_service,
+            "lead_with_pitch": self.state.lead_with_pitch,
+        }
+
     def _apply_draft(self, email, validation, iteration: int, passed: bool) -> None:
         self.state.email_subject = email.subject_line
         self.state.email_body = _normalise_dashes(email.body)
@@ -315,49 +367,20 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         while True:
             print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — drafting...")
-            draft_result = EmailDrafterCrew().crew().kickoff(inputs={
-                "company_name": self.state.company_name,
-                "contact_name": self.state.contact_name,
-                "contact_title": self.state.contact_title,
-                "industry": self.state.industry,
-                "recent_signals": self.state.recent_signals,
-                "research_report": self.state.research_report,
-                "buyer_context": self.state.buyer_context,
-                "primary_trigger": self.state.primary_trigger,
-                "lead_pain": self.state.lead_pain,
-                "headline_service": self.state.headline_service,
-                "lead_with_pitch": self.state.lead_with_pitch,
-                "messaging_angle": self.state.messaging_angle,
-                "notes": self.state.notes,
-                "sender_name": self.state.sender_name,
-                "sender_title": self.state.sender_title,
-                "sender_company": self.state.sender_company,
-                "rewrite_feedback": rewrite_feedback,
-                "blocking_issues": "\n".join(f"- {i}" for i in blocking_issues),
-                "positive_notes": "\n".join(f"- {n}" for n in positive_notes),
-            })
+            draft_result = EmailDrafterCrew().crew().kickoff(inputs=self._email_drafter_inputs(
+                rewrite_feedback,
+                blocking_issues,
+                positive_notes,
+            ))
             self._add_usage(draft_result.token_usage)
             email = draft_result.pydantic
             if email is None:
                 raise RuntimeError("Email drafter crew did not return a structured OutreachEmail.")
 
             print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — validating...")
-            validation_result = EmailValidatorCrew().crew().kickoff(inputs={
-                "company_name": self.state.company_name,
-                "contact_name": self.state.contact_name,
-                "contact_title": self.state.contact_title,
-                "email_subject": email.subject_line,
-                "email_body": email.body,
-                "word_count": email.word_count,
-                "iteration": iteration,
-                "research_report": self.state.research_report,
-                "recent_signals": self.state.recent_signals,
-                "buyer_context": self.state.buyer_context,
-                "primary_trigger": self.state.primary_trigger,
-                "lead_pain": self.state.lead_pain,
-                "headline_service": self.state.headline_service,
-                "lead_with_pitch": self.state.lead_with_pitch,
-            })
+            validation_result = EmailValidatorCrew().crew().kickoff(
+                inputs=self._email_validator_inputs(email, iteration)
+            )
             self._add_usage(validation_result.token_usage)
             validation = validation_result.pydantic
             if validation is None:

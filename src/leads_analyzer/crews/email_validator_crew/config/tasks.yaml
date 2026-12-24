@@ -16,11 +16,18 @@ criteria_check_task:
 
     LEAD CONTEXT FOR FACT-CHECKING
     - Lead pain: {lead_pain}
+    - Operational pain points: {operational_pain_points}
+    - Strategic pain points: {strategic_pain_points}
     - Primary trigger: {primary_trigger}
     - Headline service: {headline_service}
     - Pitch: {lead_with_pitch}
     - Recent signals: {recent_signals}
     - Buyer context: {buyer_context}
+
+    Each operational and strategic pain carries an evidence tag
+    ([evidence: observed — <signal>] or [evidence: inferred — <reasoning>])
+    and a catalogue tag. Use those tags when applying the GROUNDED
+    observed/inferred standards below.
 
     RESEARCH REPORT (authoritative source for factual claims):
     {research_report}
@@ -185,6 +192,8 @@ validation_verdict_task:
 
     LEAD CONTEXT
     - Lead pain: {lead_pain}
+    - Operational pain points: {operational_pain_points}
+    - Strategic pain points: {strategic_pain_points}
     - Headline service: {headline_service}
 
     RESEARCH REPORT:
