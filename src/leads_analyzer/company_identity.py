@@ -29,7 +29,43 @@ PLACE_OR_COMMON = GENERIC_NAME_TOKENS | {
     "company", "limited", "source", "https", "http", "www",
     "january", "february", "march", "april", "june", "july", "august",
     "september", "october", "november", "december",
+    "uk", "usa", "uae", "nigeria", "ghana", "kenya", "england",
+    "scotland", "wales",
 }
+LABEL_TOKENS = {
+    "offer", "product", "service", "services", "description", "structure",
+    "core", "target", "segment", "presence", "overview", "name", "legal",
+    "full", "former", "founded", "year", "headquarters", "location",
+    "size", "employee", "employees", "count", "range", "contact",
+    "person", "primary", "operations", "additional", "mentioned",
+    "industry", "industries", "secondary", "revenue", "estimated",
+    "bounds", "confidence", "level", "high", "low", "mid", "consumer",
+    "facing", "pathways", "ownership", "opportunities", "differentiators",
+    "model", "emphasis", "costs", "gaps", "gap", "signals", "signal",
+    "conflicts", "conflict", "input", "item", "researched", "flag",
+    "intelligence", "compiled", "date", "positions", "focuses",
+    "announced", "despite", "advertised", "confusion", "specific",
+    "development", "build", "land", "buy", "representation", "housing",
+    "finance", "advisory", "real", "estate", "property", "corporate",
+    "programme", "program", "tracks", "partnership", "lines",
+    "institutional", "observation", "entry", "market", "brand",
+    "repositioning", "visibility", "deficiency", "differentiators",
+    "sources", "source", "lead", "research", "quality", "checks",
+    "this", "that", "these", "those", "with", "from", "into",
+}
+DEMONYM_TOKENS = {
+    "nigerian", "nigerians", "ghanaian", "ghanaians", "kenyan", "kenyans",
+    "british", "african", "africans", "english", "european", "europeans",
+    "diaspora",
+}
+DEMONYM_SUFFIX_RE = re.compile(
+    r"(?:ians?|ese|ish|ean|eans)$",
+    re.IGNORECASE,
+)
+LEGAL_NEAR_RE = re.compile(
+    r"\b(?:limited|ltd|inc|plc|llc|corp|corporation|company)\b",
+    re.IGNORECASE,
+)
 
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+", re.IGNORECASE)
 TICKER_URL_RE = re.compile(
@@ -192,6 +228,52 @@ def _name_overlaps_lead(candidate: str, identity: Mapping[str, str]) -> bool:
     return False
 
 
+def _token_is_non_org(token: str) -> bool:
+    lower = _normalize(token)
+    if not lower:
+        return True
+    if (
+        lower in PLACE_OR_COMMON
+        or lower in LABEL_TOKENS
+        or lower in LEGAL_SUFFIXES
+        or lower in DEMONYM_TOKENS
+        or lower in GENERIC_NAME_TOKENS
+    ):
+        return True
+    if DEMONYM_SUFFIX_RE.search(lower) and lower not in {"express"}:
+        # Demonyms such as Nigerians are not organisations. Keep ordinary
+        # name tokens that only happen to end with those letters when they
+        # are part of a longer organisation name checked separately.
+        if lower.endswith(("ians", "ian", "ese", "ean", "eans")):
+            return True
+    return False
+
+
+def _looks_like_organisation_name(name: str, raw: str = "") -> bool:
+    tokens = [token for token in _normalize(name).split() if token]
+    if not tokens:
+        return False
+    meaningful = [token for token in tokens if not _token_is_non_org(token)]
+    if not meaningful:
+        return False
+    if len(tokens) == 1:
+        word = name.strip()
+        lower = meaningful[0]
+        if word.isupper() and len(lower) >= 3:
+            return True
+        nearby = raw or ""
+        if LEGAL_NEAR_RE.search(nearby) and re.search(
+            rf"\b{re.escape(word)}\b.{{0,24}}\b(?:limited|ltd|inc|plc|llc|corp|corporation)\b",
+            nearby,
+            re.IGNORECASE,
+        ):
+            return True
+        return False
+    # Multi-word names need at least two organisation-like tokens, so
+    # labels and places such as "Kent Presence" or "The UK" do not count.
+    return len(meaningful) >= 2
+
+
 def other_organization_names(text: str, identity: Mapping[str, str] | None) -> list[str]:
     if not identity or not (identity.get("company_name") or identity.get("company_website")):
         return []
@@ -201,8 +283,7 @@ def other_organization_names(text: str, identity: Mapping[str, str] | None) -> l
         name = match.group(1).strip()
         if _name_overlaps_lead(name, identity):
             continue
-        tokens = _normalize(name).split()
-        if tokens and all(token in PLACE_OR_COMMON for token in tokens):
+        if not _looks_like_organisation_name(name, raw):
             continue
         if name not in found:
             found.append(name)
@@ -218,12 +299,13 @@ def other_organization_names(text: str, identity: Mapping[str, str] | None) -> l
             not lower
             or lower in lead_tokens
             or lower in distinctive
-            or lower in PLACE_OR_COMMON
-            or lower in LEGAL_SUFFIXES
-            or len(lower) < 4
+            or _token_is_non_org(lower)
+            or len(lower) < 3
         ):
             continue
         if _name_overlaps_lead(word, identity):
+            continue
+        if not _looks_like_organisation_name(word, raw):
             continue
         # Skip sentence-start ordinary words that are not clearly an organisation.
         if word[0].isupper() and not word.isupper() and " " not in word:
@@ -255,6 +337,9 @@ def looks_like_lookalike_claim(text: str, identity: Mapping[str, str] | None) ->
     associated = bool(ASSOCIATION_RE.search(raw))
     mentions_lead = mentions_lead_company(raw, identity)
 
+    # Association wording such as "tied to" is a look-alike clue only when a
+    # real other organisation is named. Labels, demonyms, and places do not
+    # count as that organisation.
     if ticker and others:
         return True
     if associated and others:
