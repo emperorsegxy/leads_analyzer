@@ -28,7 +28,7 @@ cp .env.example .env
 
 Required keys:
 
-- `OPENAI_API_KEY` — gpt-4o-mini agents, the gpt-5 email writer, and embeddings
+- `OPENAI_API_KEY` — gpt-4o-mini agents, the gpt-6.2-sol email writer, and embeddings
 - `DEEPSEEK_API_KEY` — DeepSeek agents
 - `SERPER_API_KEY` — web search during research and pain analysis
 
