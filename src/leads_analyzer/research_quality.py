@@ -129,6 +129,17 @@ TITLE_PHRASE_RE = re.compile(
     re.IGNORECASE,
 )
 CEO_FAMILY = {"ceo", "group ceo"}
+LOCATION_LABEL_RE = re.compile(
+    r"(?:\*\*)?\s*"
+    r"(?:headquarters\s+location|hq\s+location|headquarters|hq|location)"
+    r"\s*(?:\*\*)?\s*:\s*(?:\*\*)?\s*"
+    r"(.+)",
+    re.IGNORECASE,
+)
+BASED_IN_RE = re.compile(
+    r"(?:based in|headquartered in)\s+([A-Z][\w\s,]+)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -465,16 +476,32 @@ def extract_research_revenue_text(report: str) -> str:
     return revenue.strip() or ""
 
 
+def _clean_location_value(value: str) -> str:
+    text = (value or "").replace("*", " ")
+    text = SOURCE_TAG_RE.sub("", text)
+    text = URL_RE.sub("", text)
+    text = re.sub(r"\s+", " ", text).strip(" .,;:-")
+    if "." in text:
+        text = text.split(".", 1)[0].strip(" .,;:-")
+    return text
+
+
 def extract_research_location_text(report: str) -> str:
     overview = _section_text(report, ("company overview", "overview", "geographic"))
-    for pattern in (
-        r"(?:based in|headquartered in|hq[:\s]+)\s*([A-Z][\w\s,]+)",
-        r"(?:location|headquarters)[:\s]+([A-Z][\w\s,]+)",
-    ):
-        match = re.search(pattern, overview or report, flags=re.IGNORECASE)
-        if match:
-            return match.group(1).strip(" .")
-    return overview.strip()
+    haystack = overview or report or ""
+    for raw_line in haystack.splitlines():
+        match = LOCATION_LABEL_RE.search(raw_line)
+        if not match:
+            continue
+        value = _clean_location_value(match.group(1))
+        if value:
+            return value
+    match = BASED_IN_RE.search(haystack)
+    if match:
+        value = _clean_location_value(match.group(1))
+        if value:
+            return value
+    return ""
 
 
 def extract_research_industry_text(report: str) -> str:
@@ -533,7 +560,7 @@ def names_match(contact_name: str, found_name: str) -> bool:
 
 
 NON_PERSON_TOKENS = {
-    "wakanow", "nigeria", "ghana", "senegal", "lagos", "london", "africa",
+    "nigeria", "ghana", "senegal", "lagos", "london", "africa",
     "limited", "company", "group", "online", "travel", "united", "kingdom",
     "january", "february", "march", "april", "june", "july", "august",
     "september", "october", "november", "december", "service", "relevant",
@@ -551,6 +578,19 @@ def _looks_like_person_name(name: str, company_name: str = "") -> bool:
     return True
 
 
+def _mask_title_phrases(line: str) -> str:
+    chars = list(line)
+    for match in TITLE_PHRASE_RE.finditer(line):
+        for index in range(match.start(), match.end()):
+            chars[index] = " "
+    return "".join(chars)
+
+
+def _person_name_from_match(raw_name: str) -> str:
+    cleaned = TITLE_PHRASE_RE.sub(" ", raw_name or "")
+    return re.sub(r"\s+", " ", cleaned).strip(" ,;:-")
+
+
 def extract_person_title_pairs(
     text: str,
     company_name: str = "",
@@ -562,16 +602,16 @@ def extract_person_title_pairs(
         line = raw_line.strip()
         if not line or HEADING_RE.match(line):
             continue
-        names = [
-            match
-            for match in PERSON_NAME_RE.finditer(line)
-            if _looks_like_person_name(match.group(1), company_name)
-        ]
         titles = list(TITLE_PHRASE_RE.finditer(line))
+        masked = _mask_title_phrases(line)
+        names = []
+        for match in PERSON_NAME_RE.finditer(masked):
+            person = _person_name_from_match(match.group(1))
+            if _looks_like_person_name(person, company_name):
+                names.append((match, person))
         if not names or not titles:
             continue
-        for name_match in names:
-            person = name_match.group(1).strip()
+        for name_match, person in names:
             nearest = min(
                 titles,
                 key=lambda item: min(
@@ -607,6 +647,14 @@ def detect_contact_role_conflicts(
     pairs = extract_person_title_pairs(haystack, data.get("company_name", ""))
     conflicts: list[FactConflict] = []
     seen_research: set[str] = set()
+    contact_title_confirmed = bool(
+        contact_name
+        and contact_title
+        and any(
+            names_match(contact_name, person) and titles_equivalent(contact_title, title)
+            for person, title, _line in pairs
+        )
+    )
 
     for person, title, line in pairs:
         research_value = f"{person}, {title}"
@@ -623,6 +671,8 @@ def detect_contact_role_conflicts(
                             research_value=research_value,
                         )
                     )
+            continue
+        if contact_title_confirmed:
             continue
         if contact_title and titles_confusable(contact_title, title):
             key = f"person:{research_value}"

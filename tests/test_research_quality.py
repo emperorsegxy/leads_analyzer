@@ -6,6 +6,8 @@ from leads_analyzer.research_quality import (
     detect_contradictions,
     detect_lead_research_conflicts,
     employee_spans_conflict,
+    extract_person_title_pairs,
+    extract_research_location_text,
     parse_employee_span,
     research_report_citation_guardrail,
     review_research,
@@ -295,13 +297,19 @@ def test_wakanow_ceo_title_conflicts_with_nigeria_ceo_research():
 
 
 def test_group_ceo_lead_still_flags_a_different_ceo_in_research():
+    # Research confirms Adebayo Adedeji is Group CEO. Adenike Macaulay holding
+    # a different CEO role is a separate job, so the lead title is not disputed.
     lead = dict(WAKANOW_CONTACT_LEAD)
     lead["contact_title"] = "Group CEO"
     reviewed = review_research(WAKANOW_LEADERSHIP_REPORT, lead=lead)
-    assert "Contact title" in reviewed.fact_conflicts
-    assert "Adenike Macaulay" in reviewed.fact_conflicts
+    role = [
+        item
+        for item in detect_lead_research_conflicts(lead, WAKANOW_LEADERSHIP_REPORT)
+        if item.field == "contact_role"
+    ]
+    assert role == []
+    assert "Contact title" not in reviewed.fact_conflicts
     assert lead["contact_title"] == "Group CEO"
-    assert "Group CEO" in reviewed.fact_conflicts
 
 
 def test_matching_contact_title_is_not_a_conflict():
@@ -323,7 +331,9 @@ def test_email_stages_receive_contact_role_conflict_notes():
     flow.state.contact_name = "Adebayo Adedeji"
     flow.state.contact_title = "Group CEO"
     reviewed = review_research(
-        WAKANOW_LEADERSHIP_REPORT,
+        """## Company Overview
+Adenike Macaulay became CEO of Wakanow Nigeria in January 2023 [source: https://example.com/nigeria-ceo].
+""",
         lead={
             "company_name": "Wakanow",
             "contact_name": "Adebayo Adedeji",
@@ -339,3 +349,121 @@ def test_email_stages_receive_contact_role_conflict_notes():
         assert "Contact title" in payload["fact_conflicts"]
         assert "Adenike Macaulay" in payload["fact_conflicts"]
         assert payload["contact_title"] != "CEO"
+
+
+GROUP_CEO_LEAD = {
+    "company_name": "Wakanow",
+    "contact_name": "Adebayo Adedeji",
+    "contact_title": "Group CEO",
+    "location": "Lagos, Nigeria",
+}
+
+
+def _location_conflicts(report: str, location: str = "Lagos, Nigeria"):
+    return [
+        item
+        for item in detect_lead_research_conflicts({"location": location}, report)
+        if item.field == "location"
+    ]
+
+
+def test_headquarters_location_label_does_not_conflict_with_matching_lead():
+    report = """## Company Overview
+- **Headquarters Location:** Lagos, Nigeria
+"""
+    assert extract_research_location_text(report) == "Lagos, Nigeria"
+    assert _location_conflicts(report) == []
+
+
+def test_hq_and_headquarters_labels_parse_with_or_without_markdown():
+    reports = [
+        "## Company Overview\nHeadquarters: Lagos, Nigeria\n",
+        "## Company Overview\n**Headquarters:** Lagos, Nigeria\n",
+        "## Company Overview\nHQ: Lagos, Nigeria\n",
+        "## Company Overview\n**HQ:** Lagos, Nigeria\n",
+        "## Company Overview\nHeadquarters Location: Lagos, Nigeria\n",
+        "## Company Overview\n**Headquarters Location:** Lagos, Nigeria\n",
+        "## Company Overview\nHQ Location: Lagos, Nigeria\n",
+        "## Company Overview\n- **HQ Location:** Lagos, Nigeria\n",
+    ]
+    for report in reports:
+        assert extract_research_location_text(report) == "Lagos, Nigeria", report
+        assert _location_conflicts(report) == [], report
+
+
+def test_unparsed_location_does_not_create_a_conflict():
+    report = """## Company Overview
+Online travel company with no labelled headquarters.
+"""
+    assert extract_research_location_text(report) == ""
+    assert _location_conflicts(report) == []
+
+
+def test_real_location_mismatch_is_still_flagged():
+    report = """## Company Overview
+- **Headquarters Location:** Nairobi, Kenya
+"""
+    conflicts = _location_conflicts(report)
+    assert len(conflicts) == 1
+    assert conflicts[0].lead_value == "Lagos, Nigeria"
+    assert "Nairobi" in conflicts[0].research_value
+
+
+def test_job_title_text_is_not_extracted_as_a_person():
+    pairs = extract_person_title_pairs(
+        "Chief Executive Officer Adebayo Adedeji",
+        "Wakanow",
+    )
+    people = [person for person, _title, _line in pairs]
+    assert people == ["Adebayo Adedeji"]
+    assert all(person != "Chief Executive Officer" for person in people)
+
+
+def test_group_chief_executive_officer_matches_group_ceo_lead():
+    report = "Adebayo Adedeji is Group Chief Executive Officer"
+    conflicts = [
+        item
+        for item in detect_lead_research_conflicts(GROUP_CEO_LEAD, report)
+        if item.field == "contact_role"
+    ]
+    assert conflicts == []
+
+
+def test_bayo_adedeji_ceo_line_gives_exactly_one_title_conflict():
+    report = "Bayo Adedeji, Chief Executive Officer"
+    pairs = extract_person_title_pairs(report, "Wakanow")
+    assert [person for person, _title, _line in pairs] == ["Bayo Adedeji"]
+    conflicts = [
+        item
+        for item in detect_lead_research_conflicts(GROUP_CEO_LEAD, report)
+        if item.field == "contact_role"
+    ]
+    assert len(conflicts) == 1
+    assert "Bayo Adedeji" in conflicts[0].research_value
+    assert "Chief Executive Officer" in conflicts[0].research_value
+    assert conflicts[0].research_value != "Chief Executive Officer, Chief Executive Officer"
+
+
+def test_confirmed_group_ceo_is_not_disputed_by_another_persons_role():
+    report = "Adebayo Adedeji (Group CEO), Adenike Macaulay (CEO, Wakanow Nigeria)"
+    conflicts = [
+        item
+        for item in detect_lead_research_conflicts(GROUP_CEO_LEAD, report)
+        if item.field == "contact_role"
+    ]
+    assert conflicts == []
+
+
+def test_unconfirmed_contact_title_still_flags_the_other_person():
+    lead = dict(GROUP_CEO_LEAD)
+    lead["contact_title"] = "CEO"
+    report = "Adebayo Adedeji (Group CEO), Adenike Macaulay (CEO, Wakanow Nigeria)"
+    conflicts = [
+        item
+        for item in detect_lead_research_conflicts(lead, report)
+        if item.field == "contact_role"
+    ]
+    rendered = " ".join(item.research_value for item in conflicts)
+    assert "Adenike Macaulay" in rendered
+    assert conflicts
+
