@@ -122,6 +122,23 @@ PLACE_TOKENS = {
     "gambia", "benin", "kenya", "accra", "london", "dubai", "ivoire",
     "cote", "cairo", "nairobi", "johannesburg", "paris", "berlin",
 }
+# Capitalised only because they start a sentence or are ordinary titles.
+# They are not entities, amounts, or places.
+SENTENCE_WORDS = {
+    "once", "would", "could", "should", "shall", "will", "might", "must",
+    "seeking", "looking", "following", "regarding", "please", "thanks",
+    "thank", "hello", "dear", "hi", "hey", "good", "great", "just",
+    "also", "however", "therefore", "meanwhile", "although", "because",
+    "since", "while", "when", "where", "what", "which", "who", "whom",
+    "whose", "why", "how", "after", "before", "during", "until",
+    "unless", "whether", "though", "even", "still", "already", "always",
+    "never", "often", "sometimes", "usually", "here", "there", "these",
+    "those", "they", "them", "their", "our", "your", "you", "we",
+    "his", "her", "she", "him", "but", "nor", "yet", "both", "either",
+    "neither", "each", "every", "some", "any", "many", "few", "less",
+    "such", "same", "other", "another", "next", "last", "first",
+    "second", "new", "old", "group", "ceo", "cfo", "cto", "coo",
+}
 
 COUNTRY_ALIASES = {
     "cote d ivoire": ("cote d ivoire", "côte d ivoire", "ivory coast", "cote divoire"),
@@ -132,6 +149,20 @@ COUNTRY_ALIASES = {
 EVENT_STEMS = (
     "invest", "fund", "rais", "launch", "expan", "hir", "appoint",
     "open", "partner", "acqui", "announc", "merger", "planned",
+)
+EVENT_STEM_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(stem) for stem in EVENT_STEMS) + r")",
+    re.IGNORECASE,
+)
+RECENCY_NOTE_PREFIX_RE = re.compile(
+    r"^(?:\[(?:recent|stale|undated|unconfirmed)\]\s+)?"
+    r"(?:no date|\d{4}-\d{2}-\d{2}(?:\s+to\s+\d{4}-\d{2}-\d{2})?):\s+",
+    re.IGNORECASE,
+)
+RECENCY_NOTE_HEADER_RE = re.compile(
+    r"^(?:today is |undated signals are not|signal recency:|counts:|"
+    r"no dated signals were recorded)",
+    re.IGNORECASE,
 )
 
 
@@ -262,8 +293,7 @@ def _looks_like_claim_year_line(text: str) -> bool:
 
 
 def looks_like_event_line(text: str) -> bool:
-    lowered = (text or "").lower()
-    return any(stem in lowered for stem in EVENT_STEMS)
+    return bool(EVENT_STEM_RE.search(text or ""))
 
 
 def looks_like_signal_line(text: str) -> bool:
@@ -436,12 +466,55 @@ def _is_event_term(token: str) -> bool:
     return any(token.startswith(stem) for stem in EVENT_STEMS)
 
 
+def _is_sentence_start(raw: str, index: int) -> bool:
+    prefix = (raw or "")[:index].rstrip()
+    if not prefix:
+        return True
+    return prefix[-1] in ".!?\n:;"
+
+
+def _is_amount_token(token: str) -> bool:
+    return bool(re.fullmatch(r"\$\d+(?:\.\d+)?(?:m|bn|b|million|billion)?", token or ""))
+
+
+def _is_place_token(token: str) -> bool:
+    if token in SHORT_TOKENS or token in PLACE_TOKENS:
+        return True
+    return token in {canonical.replace(" ", "") for canonical in COUNTRY_ALIASES}
+
+
+def _is_entity_token(token: str) -> bool:
+    if (
+        not token
+        or token in STOPWORDS
+        or token in GENERIC_TOKENS
+        or token in ORDINARY_TOKENS
+        or token in SENTENCE_WORDS
+        or token in MONTHS
+        or _is_event_term(token)
+        or _is_amount_token(token)
+        or _is_place_token(token)
+    ):
+        return False
+    return True
+
+
+def distinctive_hook_tokens(text: str) -> set[str]:
+    """Entities, amounts, and places that can tie an email to a signal."""
+    return {
+        token
+        for token in hook_tokens(text)
+        if _is_amount_token(token) or _is_place_token(token) or _is_entity_token(token)
+    }
+
+
 def hook_tokens(text: str) -> set[str]:
     """Tokens that can tie an email to a specific stale or undated signal.
 
     Matching uses entities, amounts, places, and event terms. Ordinary
     words such as focus, pointing, toward, active, services, merchant,
-    and acquisition do not count.
+    and acquisition do not count. A capital letter at the start of a
+    sentence is not enough to treat a word as an entity.
     """
     raw = _claim_text(text)
     normalized = normalize_text(raw)
@@ -467,9 +540,13 @@ def hook_tokens(text: str) -> set[str]:
             or lower in STOPWORDS
             or lower in GENERIC_TOKENS
             or lower in ORDINARY_TOKENS
+            or lower in SENTENCE_WORDS
+            or lower in MONTHS
         ):
             continue
         if word.isupper() and lower not in SHORT_TOKENS and len(lower) < 3:
+            continue
+        if _is_sentence_start(raw, match.start()) and not _is_entity_token(lower) and not _is_place_token(lower):
             continue
         tokens.add(lower)
     return tokens
@@ -546,14 +623,31 @@ def subject_tokens(company_name: str = "", report: str = "") -> set[str]:
     return tokens
 
 
+def identity_tokens(*values: str) -> set[str]:
+    tokens: set[str] = set()
+    for value in values:
+        text = (value or "").strip()
+        if not text:
+            continue
+        tokens |= distinctive_tokens(text)
+        tokens |= hook_tokens(text)
+        for part in normalize_text(text).split():
+            if part in SHORT_TOKENS or (len(part) >= 3 and part not in STOPWORDS):
+                tokens.add(part)
+    return tokens
+
+
 def _email_mentions_signal(
     email: str,
     signal: ClassifiedSignal,
     ignore_tokens: set[str] | None = None,
+    recent_supported: set[str] | None = None,
 ) -> bool:
     ignore = ignore_tokens or set()
-    email_tokens = hook_tokens(email) - ignore
-    overlap = (signal.tokens - ignore) & email_tokens
+    supported = recent_supported or set()
+    email_tokens = distinctive_hook_tokens(email) - ignore
+    signal_tokens = distinctive_hook_tokens(signal.text) - ignore
+    overlap = (signal_tokens & email_tokens) - supported
     return bool(overlap)
 
 
@@ -564,8 +658,15 @@ def _email_dates_signal(email: str, signal: ClassifiedSignal) -> bool:
     return any(year in (email or "") for year in years)
 
 
+def _unwrap_gate_item(text: str) -> str:
+    cleaned = strip_recency_tags(text or "").strip()
+    cleaned = re.sub(r"^[-*]\s+", "", cleaned).strip()
+    cleaned = RECENCY_NOTE_PREFIX_RE.sub("", cleaned).strip()
+    return cleaned
+
+
 def _fact_key(text: str) -> str:
-    return normalize_text(_claim_text(text))
+    return normalize_text(_claim_text(_unwrap_gate_item(text)))
 
 
 def collect_gate_facts(
@@ -582,8 +683,8 @@ def collect_gate_facts(
     seen: set[str] = set()
 
     def _add(item: str, *, dated_only: bool = False, events_only: bool = False) -> None:
-        cleaned = strip_recency_tags(item).strip()
-        if not cleaned:
+        cleaned = _unwrap_gate_item(item)
+        if not cleaned or RECENCY_NOTE_HEADER_RE.match(cleaned):
             return
         key = _fact_key(cleaned)
         if not key or key in seen:
@@ -616,19 +717,44 @@ def email_recency_issues(
     today: date | str | None = None,
     extra_context: str = "",
     company_name: str = "",
+    contact_name: str = "",
+    sender_name: str = "",
+    sender_company: str = "",
+    headline_service: str = "",
 ) -> list[str]:
     """Return blocking issues when the email presents old or undated news as current."""
     as_of = utc_today() if today is None else (
         parse_iso_date(today) if isinstance(today, str) else utc_today(today)
     )
-    ignore = subject_tokens(company_name, report)
+    ignore = subject_tokens(company_name, report) | identity_tokens(
+        contact_name,
+        sender_name,
+        sender_company,
+        headline_service,
+    )
     issues: list[str] = []
+    seen_keys: set[str] = set()
     current_framing = bool(CURRENT_FRAMING_RE.search(email_text or ""))
-    for signal in collect_gate_facts(recent_signals, report, extra_context, as_of):
+    facts = collect_gate_facts(recent_signals, report, extra_context, as_of)
+    recent_supported: set[str] = set()
+    for signal in facts:
+        if signal.status == "recent":
+            recent_supported |= distinctive_hook_tokens(signal.text)
+    recent_supported -= ignore
+    for signal in facts:
         if signal.status == "recent":
             continue
-        if not _email_mentions_signal(email_text, signal, ignore):
+        key = _fact_key(signal.text)
+        if key in seen_keys:
             continue
+        if not _email_mentions_signal(
+            email_text,
+            signal,
+            ignore,
+            recent_supported,
+        ):
+            continue
+        seen_keys.add(key)
         dated = _email_dates_signal(email_text, signal)
         if signal.status == "stale":
             if current_framing or not dated:

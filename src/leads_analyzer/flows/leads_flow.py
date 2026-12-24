@@ -459,6 +459,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                     if part
                 ),
                 company_name=self.state.company_name,
+                contact_name=self.state.contact_name,
+                sender_name=self.state.sender_name,
+                sender_company=self.state.sender_company,
+                headline_service=self.state.headline_service,
             )
             if recency_issues:
                 validation = apply_email_recency_gate(validation, recency_issues)
