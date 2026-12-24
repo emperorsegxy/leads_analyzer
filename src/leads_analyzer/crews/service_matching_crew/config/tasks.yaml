@@ -16,6 +16,10 @@ catalogue_mapping_task:
     RESEARCH REPORT (ground every claim in this report; do not invent facts):
     {research_report}
 
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+
     OUR SERVICE CATALOGUE
     {service_catalogue}
 
@@ -66,6 +70,12 @@ fit_scoring_task:
     RESEARCH REPORT:
     {research_report}
 
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    If employee count or revenue is disputed, do not score fit as if one
+    figure were confirmed.
+
     SCORING DIMENSIONS (each 1–10):
     fit_score — how well does this service match the company's profile,
     stage, and readiness? Does the buyer have the internal maturity,
@@ -115,6 +125,10 @@ service_recommendation_task:
 
     RESEARCH REPORT (ground every claim in this report; do not invent facts):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
 
     Your job:
     1. Pick the single headline service — the one to lead with in the

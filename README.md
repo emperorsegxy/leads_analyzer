@@ -4,7 +4,7 @@ CrewAI flow that researches a company, qualifies the lead, analyses buyer pain, 
 
 ## Pipeline
 
-1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals.
+1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals. Key claims keep a URL or named source; unsourced claims are marked unverified; lead-input conflicts and contradictory signals are flagged before later stages run.
 2. Qualify the lead against a 60-point default threshold. The flow recomputes the total from the five criterion scores.
 3. Analyse operational and strategic pain points, using the full research report and the catalogue.
 4. Rate and prioritise pains against the catalogue.
@@ -64,7 +64,7 @@ Outputs are written to `output/` at the repo root, including the research report
 uv run pytest
 ```
 
-Tests cover scoring gates, catalogue formatting, pain extraction, draft selection, cost estimates, and imports without API keys. They do not call live LLM, search, or Pinecone APIs.
+Tests cover scoring gates, catalogue formatting, pain extraction, draft selection, cost estimates, research citation and conflict checks, and imports without API keys. They do not call live LLM, search, or Pinecone APIs.
 
 ## Configuration
 

@@ -16,9 +16,17 @@ hook_research_task:
     - Strategic pain points: {strategic_pain_points}
     - Notes: {notes}
 
-    RESEARCH REPORT (sourced intelligence — prefer facts from here over
-    raw signals; cite the specific finding when naming your source):
+    RESEARCH REPORT (prefer facts from here over raw signals; cite the
+    specific finding when naming your source):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    Only a claim with a URL or [source: ...] is sourced. An [unverified]
+    claim is not a usable hook. An [inference: ...] may be used only as
+    a hedged observation. If a field is disputed, do not hook on either
+    figure.
 
     WHAT MAKES A GOOD HOOK
     Good: a specific recent event (launch, expansion, funding, hire,
@@ -74,20 +82,33 @@ email_draft_task:
     - Sender: {sender_name}, {sender_title}, {sender_company}
 
     RESEARCH REPORT (your fact-checking source — only assert in the
-    email what this report or the raw signals explicitly state; anything
-    not in here must be hedged or omitted):
+    email what this report states on a sourced line; anything unverified,
+    inferred, disputed, or missing must be hedged or omitted):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
 
     PROVENANCE RULE — non-negotiable:
     Every pain point in the lead context carries an evidence tag:
       [evidence: observed — <signal>] or [evidence: inferred — <reasoning>]
 
     You must write differently depending on the tag:
-    - observed → state it as fact. The signal is public and named.
+    - observed → state it as fact only when the supporting research
+      line is sourced with a URL or [source: ...]. If the only support
+      is [unverified], hedge or omit it.
       Example: "Since your Cameroon launch..." / "Your $40M raise..."
     - inferred → do NOT state it as fact. Frame it as a hypothesis
       or question. This is not weakness — it is the only honest move,
       and it invites confirmation rather than giving a reason to dismiss.
+
+    Research-report tags override a confident tone:
+    - [source: ...] or a URL → may be stated as fact
+    - [unverified] → not established; hedge or omit
+    - [inference: ...] → hedge or ask; never assert
+    - a disputed lead-vs-research field → do not cite either figure
+      as settled. Omit the number or ask.
 
     INFERRED FRAMING EXAMPLES:
     ✗ Asserting: "Your teams manage separate supplier contracts per market
@@ -189,9 +210,13 @@ email_review_task:
     - Operational pain points: {operational_pain_points}
     - Strategic pain points: {strategic_pain_points}
 
-    RESEARCH REPORT (the authoritative source — grade all factual claims
-    in the email against what is explicitly stated here):
+    RESEARCH REPORT (grade all factual claims in the email against this
+    report, using the source tags rather than treating every line as true):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
 
     Run it against each of these checks:
 
@@ -200,16 +225,23 @@ email_review_task:
     product launches, revenue figures, hiring moves, partnerships,
     timing assertions — find the exact sentence in the research report
     that supports it. Distinguish strictly between:
-      - Sourced: the report explicitly states the fact → email may assert it
-      - Inferred: the report implies it but does not state it → email must
-        hedge ("signals suggest…", "based on your expansion into…")
+      - Sourced: the report line has a URL or [source: ...] → email may
+        assert it
+      - Unverified: the report marks the line [unverified], or the line
+        has no source → email must hedge or omit it
+      - Inferred: the report marks [inference: ...] or implies the point
+        without stating it → email must hedge
+      - Disputed: the fact is listed in lead vs research conflicts →
+        email must not assert either figure
       - Fabricated: not in the report at all → must be removed
+    Presence in the research report is not enough. An unsourced report
+    line cannot ground a bare assertion.
     Inferred claims stated as fact give a recipient an easy reason to
-    dismiss the entire email. If Shola knows the claim is off, credibility
-    is gone before she reads the ask.
-    Pass: every factual claim is traceable to a specific line in the report,
+    dismiss the entire email. If the contact knows the claim is off,
+    credibility is gone before they read the ask.
+    Pass: every factual claim is traceable to a sourced line in the report,
     or is explicitly hedged.
-    Fail: any claim overstates what the report supports.
+    Fail: any claim overstates what a sourced line supports.
     On fail: quote the overclaimed phrase, cite what the report actually
     says, and provide a corrected rewrite.
 

@@ -16,6 +16,12 @@ pain_severity_task:
     RESEARCH REPORT (ground scores in this report; do not invent facts):
     {research_report}
 
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    Do not raise severity or urgency from an [unverified] claim or from
+    a disputed headcount figure.
+
     PAIN POINTS TO RATE
     Operational: {operational_pain_points}
     Strategic: {strategic_pain_points}
@@ -67,6 +73,10 @@ service_opportunity_task:
 
     RESEARCH REPORT (ground scores in this report; do not invent facts):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
 
     PAIN POINTS TO RATE
     Operational: {operational_pain_points}
@@ -126,6 +136,12 @@ pain_priority_task:
 
     RESEARCH REPORT (ground the recommendation in this report):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    Do not justify the lead pain with an unverified claim or a disputed
+    lead-input figure.
 
     SCORING
     Compute priority_score for each pain as:

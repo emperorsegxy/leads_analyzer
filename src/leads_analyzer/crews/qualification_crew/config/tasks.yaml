@@ -25,8 +25,16 @@ icp_and_growth_task:
     - Funding stage: {funding_stage}
     - Notes: {notes}
 
-    RESEARCH REPORT (use this as the factual source; do not invent facts):
+    RESEARCH REPORT (factual source for this lead; do not invent facts):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    Treat [unverified] claims as unconfirmed. Treat [inference: ...] as
+    inferences. If employee count, revenue, location, or industry is
+    listed as disputed, do not score as if either the lead input or the
+    research figure were settled.
 
     icp_fit (0–20):
     - 0–5: outside the ICP (wrong industry, no commercial motion, or
@@ -65,8 +73,14 @@ signals_analysis_task:
     - Recent signals: {recent_signals}
     - Notes: {notes}
 
-    RESEARCH REPORT (use this as the factual source; do not invent facts):
+    RESEARCH REPORT (factual source for this lead; do not invent facts):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    Treat [unverified] claims as unconfirmed. Treat [inference: ...] as
+    inferences. If a field is disputed, do not pick one side silently.
 
     budget_signal (0–20):
     - 0–5: no evidence they can fund a paid engagement
@@ -104,8 +118,15 @@ qualification_score_task:
     - Recent signals: {recent_signals}
     - Notes: {notes}
 
-    RESEARCH REPORT (use this as the factual source; do not invent facts):
+    RESEARCH REPORT (factual source for this lead; do not invent facts):
     {research_report}
+
+    FACT QUALITY
+    {citation_notes}
+    {fact_conflicts}
+    Treat [unverified] claims as unconfirmed. Treat [inference: ...] as
+    inferences. If a field is disputed, keep both values visible in the
+    reasoning rather than choosing one.
 
     First score the remaining criterion using these anchors:
 

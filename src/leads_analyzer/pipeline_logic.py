@@ -86,7 +86,11 @@ def extract_research_report(crew_result: Any) -> str:
     # Fallback: the compiled report is the long markdown task, not recent_signals JSON.
     for task in tasks:
         raw = str(getattr(task, "raw", "") or "")
-        if "Company Overview" in raw or "Research Gaps" in raw:
+        if (
+            "Company Overview" in raw
+            or "Research Gaps" in raw
+            or "Research Quality Checks" in raw
+        ):
             return raw
     raw = str(getattr(crew_result, "raw", "") or "")
     return raw
@@ -228,6 +232,8 @@ def research_inputs(state: Any) -> dict[str, Any]:
         "funding_stage": state.funding_stage,
         "recent_signals": state.recent_signals,
         "research_report": state.research_report,
+        "citation_notes": getattr(state, "citation_notes", "") or "",
+        "fact_conflicts": getattr(state, "fact_conflicts", "") or "",
         "notes": state.notes,
         "threshold": state.threshold,
         "service_catalogue": state.service_catalogue,

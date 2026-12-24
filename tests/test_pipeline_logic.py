@@ -361,6 +361,10 @@ def test_drafter_and_validator_see_tagged_pain_lists():
     for text in (drafter_tasks, validator_tasks):
         assert "{operational_pain_points}" in text
         assert "{strategic_pain_points}" in text
+        assert "{citation_notes}" in text
+        assert "{fact_conflicts}" in text
+        assert "[unverified]" in text
+        assert "[source:" in text
 
     drafter_placeholders = set()
     for section in _crew_yaml("email_drafter_crew", "tasks.yaml").values():

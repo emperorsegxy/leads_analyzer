@@ -13,6 +13,29 @@ company_profile_task:
 
     Use the company website ({company_website}) as your primary source,
     supplemented by LinkedIn, Crunchbase, and any news coverage you find.
+    Use the search and scrape tools. Keep the URL or named source for
+    every key fact.
+
+    LEAD-SUPPLIED FACTS — compare, do not copy blindly
+    - Employees: {employee_count}
+    - Revenue: {annual_revenue}
+    - Location: {location}
+    - Industry: {industry}
+    - Funding stage: {funding_stage}
+    - Notes: {notes}
+
+    If a sourced finding disagrees with a lead-supplied fact, keep both
+    values and say they conflict. Do not silently replace one with the other.
+
+    CITATION RULES
+    - Every key factual claim needs a source: a URL or a named source
+      such as the company site, LinkedIn, or a news outlet.
+    - Put the citation on the same line as the claim, using
+      [source: URL or named source].
+    - If you cannot find a source, write the claim and mark it
+      [unverified]. Do not state an unsourced claim as fact.
+    - If you interpret a fact rather than quoting it, mark the line
+      [inference: what you inferred from].
 
     OUR SERVICE CATALOGUE — for context only, not to be repeated verbatim
     in the profile
@@ -22,14 +45,18 @@ company_profile_task:
     or public presence that echoes a trigger in the catalogue above (e.g.
     entering a new market, scaling past its current systems, a startup
     close to raising). Do not force a connection that is not genuinely
-    there.
+    there. If a service-relevant note is an interpretation, mark it
+    [inference: ...].
   expected_output: >
     A structured company profile containing: company name, founded year,
     HQ location, all operational geographies, primary and secondary
     industries, employee count range, growth stage, and a brief description.
-    Format as clearly labelled fields, not prose. End with a short
+    Format as clearly labelled fields, not prose. Each key fact must end
+    with [source: URL or named source] or [unverified]. End with a short
     "Service-Relevant Signals" note on anything observed that echoes a
-    catalogue trigger, or "none observed."
+    catalogue trigger, or "none observed." Label any interpreted signal
+    as [inference: ...]. If employee count, location, or industry conflicts
+    with the lead-supplied facts, list both values.
   agent: lead_researcher
 
 financial_research_task:
@@ -49,6 +76,23 @@ financial_research_task:
     Produce a low / mid / high revenue estimate range and explain the
     signals that drive each bound.
 
+    LEAD-SUPPLIED FACTS — compare, do not copy blindly
+    - Employees: {employee_count}
+    - Revenue: {annual_revenue}
+    - Funding stage: {funding_stage}
+
+    If researched headcount or revenue disagrees with the lead input,
+    keep both figures and flag the conflict.
+
+    CITATION RULES
+    - Every revenue figure, headcount figure, funding amount, and other
+      key financial claim needs [source: URL or named source].
+    - If a figure is estimated rather than published, say so and still
+      cite the signals used. If those signals have no source, mark the
+      estimate [unverified].
+    - Industry-multiple reasoning is an inference: mark it
+      [inference: ...].
+
     OUR SERVICE CATALOGUE — for context only
     {service_catalogue}
 
@@ -59,10 +103,12 @@ financial_research_task:
   expected_output: >
     Revenue range estimate (e.g. $5M–$20M ARR) with a confidence level
     (low / medium / high), a bullet list of the evidence signals used,
-    and a one-sentence rationale for the range. Flag if no reliable
-    signals could be found. End with a short "Service-Relevant Signals"
-    note on anything observed that echoes a catalogue trigger, or "none
-    observed."
+    and a one-sentence rationale for the range. Each figure and signal
+    must carry [source: URL or named source] or [unverified]. Flag if no
+    reliable signals could be found. Flag any conflict with the
+    lead-supplied employee count or revenue. End with a short
+    "Service-Relevant Signals" note on anything observed that echoes a
+    catalogue trigger, or "none observed."
   agent: financial_analyst
 
 services_research_task:
@@ -80,7 +126,16 @@ services_research_task:
       that define their offering
 
     Use the company website ({company_website}), product pages, case
-    studies, G2/Capterra reviews, and job postings as sources.
+    studies, G2/Capterra reviews, and job postings as sources. Keep the
+    URL or named source for each product, differentiator, and review
+    finding.
+
+    CITATION RULES
+    - Each product, differentiator, partnership, and review finding needs
+      [source: URL or named source] or [unverified].
+    - Review complaints are observations. A need for reputation work is
+      an inference: mark it [inference: based on the cited reviews].
+      Do not write "explicit need" unless a public source actually says so.
 
     OUR SERVICE CATALOGUE — for context only
     {service_catalogue}
@@ -90,13 +145,15 @@ services_research_task:
     catalogue is built to close — weak search visibility, thin or
     inconsistent LinkedIn activity, no real content strategy, review or
     reputation issues. Only flag what you directly observed, not what you
-    infer.
+    infer. If you do record an interpretation, label it [inference: ...].
   expected_output: >
     A service map listing each product or service line with: its name,
     category, target customer segment, 2-3 key differentiators, and
     notable integrations or certifications. Use a structured list format.
+    Each item must carry [source: URL or named source] or [unverified].
     End with a short "Service-Relevant Signals" note on anything directly
-    observed that echoes a catalogue trigger, or "none observed."
+    observed that echoes a catalogue trigger, or "none observed." Label
+    interpretations as inferences.
   agent: services_analyst
 
 research_report_task:
@@ -107,22 +164,46 @@ research_report_task:
 
     The report must be structured with clearly labelled sections and must
     not introduce any new claims — only synthesise what was found in the
-    earlier tasks. Highlight any gaps where information could not be
-    confirmed. Also compile a Service-Relevant Signals section from the
-    notes surfaced in the company, financial, and services research above
-    — do not introduce anything new there either.
+    earlier tasks. Keep each claim's source tag. If an earlier claim has
+    no source, mark it [unverified] rather than dropping the tag.
+    Highlight any gaps where information could not be confirmed. Also
+    compile a Service-Relevant Signals section from the notes surfaced in
+    the company, financial, and services research above — do not introduce
+    anything new there either.
+
+    LEAD-SUPPLIED FACTS
+    - Employees: {employee_count}
+    - Revenue: {annual_revenue}
+    - Location: {location}
+    - Industry: {industry}
+
+    If the compiled research disagrees with a lead-supplied fact, add a
+    Lead vs Research Conflicts note that shows both values. Do not pick
+    one silently.
+
+    CITATION AND INFERENCE RULES
+    - Key factual claims keep [source: URL or named source] or are marked
+      [unverified].
+    - Inferences stay labelled [inference: ...]. Do not upgrade an
+      inference into a finding. "Explicit need for reputation management"
+      is an inference from reviews unless a source states that need.
+    - If signals contradict each other — for example hiring posts and a
+      claim of growing without extra hiring — flag the contradiction
+      instead of smoothing it over.
   expected_output: >
     A complete company intelligence report in markdown with the following
     sections:
-    1. Company Overview (profile facts)
-    2. Geographic Presence (all regions and offices)
+    1. Company Overview (profile facts, each with a source or [unverified])
+    2. Geographic Presence (all regions and offices, each sourced)
     3. Industries Served
-    4. Revenue Range (with confidence and evidence)
-    5. Products & Services (service map summary)
-    6. Key Differentiators
+    4. Revenue Range (with confidence, evidence, and sources)
+    5. Products & Services (service map summary, each item sourced)
+    6. Key Differentiators (each sourced)
     7. Research Gaps (anything that could not be confirmed)
     8. Service-Relevant Signals (compiled from the earlier tasks, or
-       "none observed")
+       "none observed"; inferences labelled)
+    9. Lead vs Research Conflicts (both values, or "none detected")
+    10. Sources (the URLs and named sources used)
   agent: lead_researcher
 
 recent_signals_task:
@@ -142,6 +223,14 @@ recent_signals_task:
     Use the company website ({company_website}), Google News, TechCrunch,
     LinkedIn, and job boards as sources.
 
+    CITATION RULES
+    - The summary must name the source of each signal: a URL or a named
+      outlet, filing, job board, or company page.
+    - If a signal has no source, say it is unverified.
+    - Do not turn reviews or hiring posts into an "explicit need".
+      Label interpretations as inferences.
+    - If recent signals contradict the research report, say so.
+
     OUR SERVICE CATALOGUE — search with this in mind
     {service_catalogue}
 
@@ -156,10 +245,11 @@ recent_signals_task:
     2–4 sentence plain-English summary of the most significant recent
     developments for {company_name}. Focus on signals that suggest
     urgency, growth, or change — things a sales team would want to
-    reference in an outreach email. Example format:
+    reference in an outreach email. Include the source URL or named
+    source for each signal. If a signal has no source, mark it
+    unverified. Example format:
     {"recent_signals": "Paystack launched business accounts in Q1 2025
-    and is actively hiring engineers in Kenya and Ghana. A recent
-    engineering blog post details multi-currency infrastructure work,
-    signalling imminent cross-border expansion."}
+    [source: https://paystack.com/blog] and is hiring in Kenya and Ghana
+    [source: LinkedIn jobs]."}
   agent: lead_researcher
   context: [research_report_task]

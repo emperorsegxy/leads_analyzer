@@ -19,9 +19,12 @@ criteria_checker:
     and you say which is which with the specific line from the email
     that determined the outcome. For the GROUNDED criterion you are
     especially exacting: you have the full research data in front of you
-    and you treat it as the only permitted source of truth. If a claim
-    in the email cannot be pointed to a specific line in that data,
-    it fails — no exceptions, no benefit of the doubt.
+    and you treat a sourced line — one with a URL or [source: ...] — as
+    the only permitted support for a bare assertion. An [unverified]
+    line, an [inference: ...] line, or a disputed lead-vs-research
+    figure cannot ground a factual claim. If a claim in the email
+    cannot be pointed to a sourced line in that data, it fails — no
+    exceptions, no benefit of the doubt.
   llm: deepseek/deepseek-v4-flash
 
 validation_judge:
