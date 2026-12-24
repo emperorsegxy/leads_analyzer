@@ -29,7 +29,18 @@ RECENCY_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 SOURCE_TAG_RE = re.compile(r"\[source:\s*([^\]]+)\]", re.IGNORECASE)
-INFERENCE_TAG_RE = re.compile(r"\[inference:[^\]]*\]", re.IGNORECASE)
+INFERENCE_TAG_RE = re.compile(r"\[inference(?::[^\]]*)?\]", re.IGNORECASE)
+NOT_THIS_COMPANY_RE = re.compile(r"\[not this company\]", re.IGNORECASE)
+METADATA_LINE_RE = re.compile(
+    r"(?:\*\*)?(?:date compiled|compiled on|report date|year founded|"
+    r"founded(?:\s+in)?|headquarters location)(?:\*\*)?\s*:",
+    re.IGNORECASE,
+)
+FOUNDED_BACKGROUND_RE = re.compile(
+    r"\b(?:year founded|founded in|date compiled)\b",
+    re.IGNORECASE,
+)
+TABLE_ROW_RE = re.compile(r"^\s*\|.+\|\s*$")
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+", re.IGNORECASE)
 HEADING_RE = re.compile(r"^#{1,6}\s+")
 QUALITY_HEADING = "## Research Quality Checks"
@@ -376,9 +387,41 @@ def line_has_source_link(line: str) -> bool:
     return False
 
 
+def looks_like_report_metadata(text: str) -> bool:
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if METADATA_LINE_RE.search(raw) or FOUNDED_BACKGROUND_RE.search(raw):
+        return True
+    if TABLE_ROW_RE.match(raw):
+        return True
+    return False
+
+
+def looks_like_inference_signal(text: str) -> bool:
+    return bool(INFERENCE_TAG_RE.search(text or ""))
+
+
+def looks_like_non_signal_line(text: str) -> bool:
+    raw = text or ""
+    if looks_like_report_metadata(raw):
+        return True
+    if looks_like_inference_signal(raw):
+        return True
+    if NOT_THIS_COMPANY_RE.search(raw):
+        return True
+    return False
+
+
 def annotate_signal_line(line: str, today: date) -> str:
     cleaned = strip_recency_tags(line).rstrip()
     if not cleaned:
+        return cleaned
+    if looks_like_inference_signal(cleaned) or NOT_THIS_COMPANY_RE.search(cleaned):
+        if "[unverified]" not in cleaned.lower() and not line_has_source_link(cleaned):
+            cleaned = f"{cleaned} [unverified]"
+        if "[undated: not confirmed recent]" not in cleaned.lower():
+            cleaned = f"{cleaned} [undated: not confirmed recent]"
         return cleaned
     span = parse_as_of_period(cleaned)
     status = classify_period(span, today)
@@ -728,15 +771,58 @@ def _fact_key(text: str) -> str:
     return normalize_text(_claim_text(_unwrap_gate_item(text)))
 
 
+def _iter_report_recency_lines(report: str) -> list[str]:
+    """Claim lines that can count as signals, skipping metadata and sources."""
+    collected: list[str] = []
+    in_quality = False
+    in_gaps = False
+    in_sources = False
+    in_conflicts = False
+    for raw in (report or "").splitlines():
+        stripped = raw.strip()
+        if stripped == QUALITY_HEADING or stripped.startswith(QUALITY_HEADING):
+            in_quality = True
+            continue
+        if in_quality:
+            continue
+        if HEADING_RE.match(stripped):
+            title = HEADING_RE.sub("", stripped).strip().lower()
+            in_gaps = "research gap" in title
+            in_sources = title == "sources" or title.endswith(" sources")
+            in_conflicts = "conflict" in title
+            continue
+        if in_gaps or in_sources or in_conflicts or not stripped or stripped in {"---", "***"}:
+            continue
+        body = re.sub(r"^[-*]\s+", "", stripped)
+        body = re.sub(r"^\d+\.\s+", "", body).strip()
+        if len(body) < 8:
+            continue
+        collected.append(body)
+    return collected
+
+
 def collect_gate_facts(
     recent_signals: str = "",
     report: str = "",
     extra_context: str = "",
     today: date | str | None = None,
+    lead: Any = None,
+    company_name: str = "",
+    company_website: str = "",
 ) -> list[ClassifiedSignal]:
     """Collect recent signals, report facts, and dated extra context."""
+    from leads_analyzer.company_identity import claim_is_about_company, lead_identity
+
     as_of = utc_today() if today is None else (
         parse_iso_date(today) if isinstance(today, str) else utc_today(today)
+    )
+    identity = lead_identity(
+        lead
+        or {
+            "company_name": company_name,
+            "company_website": company_website,
+        },
+        report,
     )
     facts: list[ClassifiedSignal] = []
     seen: set[str] = set()
@@ -744,6 +830,10 @@ def collect_gate_facts(
     def _add(item: str, *, dated_only: bool = False, events_only: bool = False) -> None:
         cleaned = _unwrap_gate_item(item)
         if not cleaned or RECENCY_NOTE_HEADER_RE.match(cleaned):
+            return
+        if looks_like_non_signal_line(cleaned):
+            return
+        if identity.get("company_name") and not claim_is_about_company(cleaned, identity):
             return
         key = _fact_key(cleaned)
         if not key or key in seen:
@@ -760,7 +850,7 @@ def collect_gate_facts(
 
     for item in split_signal_items(recent_signals):
         _add(item)
-    for item in iter_claim_lines(report):
+    for item in _iter_report_recency_lines(report):
         _add(item, events_only=True)
         if parse_as_of_period(item):
             _add(item)
@@ -794,7 +884,13 @@ def email_recency_issues(
     issues: list[str] = []
     seen_keys: set[str] = set()
     current_framing = bool(CURRENT_FRAMING_RE.search(email_text or ""))
-    facts = collect_gate_facts(recent_signals, report, extra_context, as_of)
+    facts = collect_gate_facts(
+        recent_signals,
+        report,
+        extra_context,
+        as_of,
+        company_name=company_name,
+    )
     recent_supported: set[str] = set()
     for signal in facts:
         if signal.status == "recent":
@@ -861,11 +957,20 @@ def format_recency_notes(
     recent_signals: str,
     today: date | str | None = None,
     report: str = "",
+    lead: Any = None,
+    company_name: str = "",
 ) -> str:
     as_of = utc_today() if today is None else (
         parse_iso_date(today) if isinstance(today, str) else utc_today(today)
     )
-    classified = collect_gate_facts(recent_signals, report, "", as_of)
+    classified = collect_gate_facts(
+        recent_signals,
+        report,
+        "",
+        as_of,
+        lead=lead,
+        company_name=company_name,
+    )
     counts = {"recent": 0, "stale": 0, "undated": 0, "unconfirmed": 0}
     lines = [
         f"Today is {as_of.isoformat()}. A signal is confirmed recent only when it "
