@@ -27,7 +27,8 @@ hook_research_task:
     Only a claim with a URL or [source: ...] is sourced. An [unverified]
     claim is not a usable hook. An [inference: ...] may be used only as
     a hedged observation. If a field is disputed, do not hook on either
-    figure.
+    figure. If the contact title is disputed, do not attribute a role
+    from research to {contact_name}.
 
     SIGNAL RECENCY
     {recency_notes}
@@ -119,6 +120,10 @@ email_draft_task:
     - [inference: ...] → hedge or ask; never assert
     - a disputed lead-vs-research field → do not cite either figure
       as settled. Omit the number or ask.
+    - a disputed contact title → do not call {contact_name} by a
+      researched role that conflicts with {contact_title}. Omit the
+      title or use only the lead title without treating research as
+      having corrected it.
 
     SIGNAL RECENCY
     {recency_notes}
@@ -251,6 +256,8 @@ email_review_task:
         without stating it → email must hedge
       - Disputed: the fact is listed in lead vs research conflicts →
         email must not assert either figure
+      - Disputed contact title: do not attribute a researched role to
+        {contact_name} that conflicts with {contact_title}
       - Fabricated: not in the report at all → must be removed
     Presence in the research report is not enough. An unsourced report
     line cannot ground a bare assertion.

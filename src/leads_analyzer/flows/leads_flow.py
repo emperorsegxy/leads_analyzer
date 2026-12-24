@@ -168,6 +168,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "company_name": self.state.company_name,
             "company_website": self.state.company_website,
             "service_catalogue": self.state.service_catalogue,
+            "contact_name": self.state.contact_name,
+            "contact_title": self.state.contact_title,
             "employee_count": self.state.employee_count,
             "annual_revenue": self.state.annual_revenue,
             "location": self.state.location,
@@ -192,6 +194,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             recent_signals=signals,
             lead={
                 "company_name": self.state.company_name,
+                "contact_name": self.state.contact_name,
+                "contact_title": self.state.contact_title,
                 "employee_count": self.state.employee_count,
                 "annual_revenue": self.state.annual_revenue,
                 "location": self.state.location,

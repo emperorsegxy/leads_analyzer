@@ -4,7 +4,7 @@ CrewAI flow that researches a company, qualifies the lead, analyses buyer pain, 
 
 ## Pipeline
 
-1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals. Agents are given today's date. Each recent trigger and other time-sensitive claim needs a date or as-of period and a source link. Key claims keep a URL or named source; unsourced claims are marked unverified; undated signals are treated as not confirmed recent; lead-input conflicts and contradictory signals are flagged before later stages run.
+1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals. Agents are given today's date. Each recent trigger and other time-sensitive claim needs a date or as-of period and a source link. Key claims keep a URL or named source; unsourced claims are marked unverified; undated signals are treated as not confirmed recent; lead-input conflicts, including a contact title that disagrees with sourced leadership research, and contradictory signals are flagged before later stages run. The lead contact is not overwritten.
 2. Qualify the lead against a 60-point default threshold. The flow recomputes the total from the five criterion scores.
 3. Analyse operational and strategic pain points, using the full research report and the catalogue.
 4. Rate and prioritise pains against the catalogue.

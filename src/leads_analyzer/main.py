@@ -37,22 +37,24 @@ def _run_flow(lead: dict) -> None:
         raise SystemExit(f"Pipeline failed: {exc}") from exc
 
 
+SAMPLE_LEAD = {
+    "company_name": "Wakanow",
+    "company_website": "https://www.wakanow.com",
+    "contact_name": "Adebayo Adedeji",
+    "contact_title": "Group CEO",
+    "industry": "Travels",
+    "employee_count": "200-500",
+    "annual_revenue": "$10M-$50M",
+    "location": "Lagos, Nigeria",
+    "funding_stage": "",
+    "notes": "",
+    "threshold": 60,
+}
+
+
 def kickoff():
     """Run the full leads analysis and outreach pipeline with a sample lead."""
-    lead = {
-        "company_name": "Wakanow",
-        "company_website": "https://www.wakanow.com",
-        "contact_name": "Adebayo Adedeji",
-        "contact_title": "CEO",
-        "industry": "Travels",
-        "employee_count": "200-500",
-        "annual_revenue": "$10M-$50M",
-        "location": "Lagos, Nigeria",
-        "funding_stage": "",
-        "notes": "",
-        "threshold": 60,
-    }
-    _run_flow(lead)
+    _run_flow(dict(SAMPLE_LEAD))
 
 
 def run_with_trigger():

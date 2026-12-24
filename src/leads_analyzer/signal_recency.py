@@ -109,6 +109,19 @@ GENERIC_TOKENS = {
     "market", "growth", "growing", "business", "products", "product",
     "makes", "signal", "online", "travel",
 }
+# Ordinary wording is not a distinctive hook. A stale or undated signal
+# matches an email only through entities, amounts, places, or event terms.
+ORDINARY_TOKENS = {
+    "focus", "focused", "focusing", "pointing", "toward", "towards",
+    "active", "actively", "services", "service", "merchant", "merchants",
+    "acquisition", "acquisitions", "recruitment", "recruiting", "fintech",
+    "pipeline", "wanted", "shows",
+}
+PLACE_TOKENS = {
+    "ghana", "senegal", "nigeria", "lagos", "cameroon", "liberia",
+    "gambia", "benin", "kenya", "accra", "london", "dubai", "ivoire",
+    "cote", "cairo", "nairobi", "johannesburg", "paris", "berlin",
+}
 
 COUNTRY_ALIASES = {
     "cote d ivoire": ("cote d ivoire", "côte d ivoire", "ivory coast", "cote divoire"),
@@ -401,7 +414,12 @@ def distinctive_tokens(text: str) -> set[str]:
         if token in SHORT_TOKENS:
             tokens.add(token)
             continue
-        if token in STOPWORDS or token in GENERIC_TOKENS or len(token) < 4:
+        if (
+            token in STOPWORDS
+            or token in GENERIC_TOKENS
+            or token in ORDINARY_TOKENS
+            or len(token) < 4
+        ):
             continue
         if token.isdigit():
             continue
@@ -412,6 +430,51 @@ def distinctive_tokens(text: str) -> set[str]:
     return tokens
 
 
+def _is_event_term(token: str) -> bool:
+    if token in GENERIC_TOKENS or token in ORDINARY_TOKENS or token in STOPWORDS:
+        return False
+    return any(token.startswith(stem) for stem in EVENT_STEMS)
+
+
+def hook_tokens(text: str) -> set[str]:
+    """Tokens that can tie an email to a specific stale or undated signal.
+
+    Matching uses entities, amounts, places, and event terms. Ordinary
+    words such as focus, pointing, toward, active, services, merchant,
+    and acquisition do not count.
+    """
+    raw = _claim_text(text)
+    normalized = normalize_text(raw)
+    tokens: set[str] = set()
+    for amount in re.findall(r"\$\d+(?:\.\d+)?\s*(?:m|bn|b|million|billion)?", normalized):
+        compact = amount.replace(" ", "")
+        if compact:
+            tokens.add(compact)
+    for token in normalized.split():
+        if token in SHORT_TOKENS or token in PLACE_TOKENS:
+            tokens.add(token)
+            continue
+        if _is_event_term(token):
+            tokens.add(token)
+    for canonical, aliases in COUNTRY_ALIASES.items():
+        if any(_alias_in_text(alias, normalized) for alias in aliases):
+            tokens.add(canonical.replace(" ", ""))
+    for match in re.finditer(r"\b([A-Z][\w'’\-]{2,}|[A-Z]{2,})\b", raw):
+        word = match.group(1)
+        lower = normalize_text(word)
+        if (
+            not lower
+            or lower in STOPWORDS
+            or lower in GENERIC_TOKENS
+            or lower in ORDINARY_TOKENS
+        ):
+            continue
+        if word.isupper() and lower not in SHORT_TOKENS and len(lower) < 3:
+            continue
+        tokens.add(lower)
+    return tokens
+
+
 def classify_signal_line(item: str, today: date) -> ClassifiedSignal:
     span = parse_as_of_period(item)
     status = classify_period(span, today)
@@ -419,7 +482,7 @@ def classify_signal_line(item: str, today: date) -> ClassifiedSignal:
         text=item,
         status=status,
         span=span,
-        tokens=distinctive_tokens(strip_recency_tags(item)),
+        tokens=hook_tokens(strip_recency_tags(item)),
     )
 
 
@@ -489,21 +552,9 @@ def _email_mentions_signal(
     ignore_tokens: set[str] | None = None,
 ) -> bool:
     ignore = ignore_tokens or set()
-    email_tokens = distinctive_tokens(email) - ignore
+    email_tokens = hook_tokens(email) - ignore
     overlap = (signal.tokens - ignore) & email_tokens
-    if not overlap:
-        return False
-    strong = {
-        token for token in overlap
-        if token.startswith("$")
-        or len(token) >= 5
-        or token in SHORT_TOKENS
-        or token in {alias.replace(" ", "") for aliases in COUNTRY_ALIASES.values() for alias in aliases}
-        or token in {key.replace(" ", "") for key in COUNTRY_ALIASES}
-    }
-    if strong:
-        return True
-    return len(overlap) >= 2
+    return bool(overlap)
 
 
 def _email_dates_signal(email: str, signal: ClassifiedSignal) -> bool:
