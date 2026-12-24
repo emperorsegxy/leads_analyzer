@@ -545,18 +545,6 @@ def match_tokens(text: str) -> set[str]:
     return distinctive_hook_tokens(text) | subject_term_tokens(text)
 
 
-def event_wording_stems(text: str) -> set[str]:
-    """Event stems present in the claim, including generic forms such as hiring."""
-    stems: set[str] = set()
-    normalized = normalize_text(_claim_text(text))
-    for token in normalized.split():
-        for stem in EVENT_STEMS:
-            if token.startswith(stem):
-                stems.add(stem)
-                break
-    return stems
-
-
 def _role_subject_terms(text: str, ignore: set[str], supported: set[str]) -> set[str]:
     """Distinctive subject terms that are not already entities, amounts, or places."""
     hooks = distinctive_hook_tokens(text)
@@ -717,12 +705,9 @@ def _email_mentions_signal(
     shared_subjects = signal_subjects & (subject_term_tokens(email) - ignore)
     if not shared_subjects:
         return False
-    # One shared role word is not enough. Require most of the signal's
-    # subject terms, or the signal's event wording plus a subject term.
-    most = len(signal_subjects) // 2 + 1
-    if len(shared_subjects) >= most:
-        return True
-    return bool(event_wording_stems(email) & event_wording_stems(signal.text))
+    # One shared role word is not enough. Require at least two subject
+    # terms, and most of the signal's subject terms.
+    return len(shared_subjects) >= max(2, len(signal_subjects) // 2 + 1)
 
 
 def _email_dates_signal(email: str, signal: ClassifiedSignal) -> bool:
