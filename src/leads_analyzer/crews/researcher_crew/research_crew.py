@@ -4,6 +4,8 @@ from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
 from crewai_tools import SerperDevTool, ScrapeWebsiteTool
 
+from leads_analyzer.paths import output_dir
+
 
 class RecentSignals(BaseModel):
     recent_signals: str
@@ -65,6 +67,7 @@ class ResearchCrew:
     def research_report_task(self) -> Task:
         return Task(
             config=self.tasks_config["research_report_task"],  # type: ignore[index]
+            output_file=str(output_dir() / "research_report.md"),
         )
 
     @task
@@ -72,6 +75,7 @@ class ResearchCrew:
         return Task(
             config=self.tasks_config["recent_signals_task"],  # type: ignore[index]
             output_pydantic=RecentSignals,
+            output_file=str(output_dir() / "recent_signals.md"),
         )
 
     @crew

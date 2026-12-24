@@ -1,7 +1,21 @@
 icp_and_growth_task:
   description: >
     Evaluate this lead against two scoring criteria: icp_fit and
-    growth_indicators. Each criterion is scored 0–20.
+    growth_indicators. Each criterion is scored 0–20. Use the scoring
+    anchors below so the same evidence produces the same band on every run.
+
+    IDEAL CUSTOMER PROFILE
+    We sell 3GS Network commercial services: growth visibility, commercial
+    intelligence, and commercial growth partnerships. Best-fit leads are:
+    - Fintechs, payment companies, PSPs, SaaS, and B2B professional firms
+    - Growth-stage or scaling SMEs, typically about 20–500 employees
+    - Companies expanding across markets, launching products, or building
+      partnerships, merchant networks, or outbound pipeline
+    - Buyers who need visibility, market intelligence, or commercial
+      execution support rather than a generic brand campaign
+    Weaker fit: pre-revenue experiments, companies with no commercial
+    motion, consumer-only brands with no B2B buyer, or enterprises whose
+    buying process we cannot realistically enter.
 
     LEAD
     - Company: {company_name}
@@ -11,16 +25,26 @@ icp_and_growth_task:
     - Funding stage: {funding_stage}
     - Notes: {notes}
 
-    icp_fit (0–20): do they resemble the companies we serve best —
-    growth-stage, expansion-minded fintech, professional services,
-    SaaS, or SMEs scaling across markets? Score higher for a tighter
-    profile match.
+    RESEARCH REPORT (use this as the factual source; do not invent facts):
+    {research_report}
 
-    growth_indicators (0–20): is there evidence of momentum, traction
-    or ambition that our services would amplify — headcount growth,
-    geographic expansion, product launches, new verticals?
+    icp_fit (0–20):
+    - 0–5: outside the ICP (wrong industry, no commercial motion, or
+      unreachable buying process)
+    - 6–10: partial fit (adjacent industry or stage, limited evidence)
+    - 11–15: good fit (matches industry or stage, some expansion or
+      commercial need)
+    - 16–20: tight fit (fintech/PSP/SaaS/B2B services, scaling, and a
+      clear commercial-growth need)
 
-    For each criterion provide the score and a single sentence of evidence.
+    growth_indicators (0–20):
+    - 0–5: no evidence of momentum
+    - 6–10: modest or dated signals
+    - 11–15: clear recent growth, hiring, launch, or expansion
+    - 16–20: multiple current signals of expansion or commercial build-out
+
+    For each criterion provide the score and a single sentence of evidence
+    drawn from the lead fields or the research report.
   expected_output: >
     Two scored criteria in this exact format:
     icp_fit: <score>/20 — <one-sentence rationale>
@@ -30,7 +54,8 @@ icp_and_growth_task:
 signals_analysis_task:
   description: >
     Evaluate this lead against two scoring criteria: budget_signal and
-    timing_signal. Each criterion is scored 0–20.
+    timing_signal. Each criterion is scored 0–20. Use the scoring anchors
+    below so the same evidence produces the same band on every run.
 
     LEAD
     - Company: {company_name}
@@ -40,13 +65,21 @@ signals_analysis_task:
     - Recent signals: {recent_signals}
     - Notes: {notes}
 
-    budget_signal (0–20): does revenue, funding or size suggest the
-    company can afford a premium growth engagement? Score higher when
-    there is clear evidence of financial capacity.
+    RESEARCH REPORT (use this as the factual source; do not invent facts):
+    {research_report}
 
-    timing_signal (0–20): is there anything implying 'now' is the
-    right moment — a recent raise, expansion into a new market, active
-    hiring, a product launch, or a regulatory move?
+    budget_signal (0–20):
+    - 0–5: no evidence they can fund a paid engagement
+    - 6–10: small or uncertain capacity
+    - 11–15: revenue, funding, or size suggests they can buy
+    - 16–20: clear capacity (funded, revenue-generating, or enterprise
+      budget signals)
+
+    timing_signal (0–20):
+    - 0–5: no current trigger
+    - 6–10: weak or stale timing signal
+    - 11–15: a recent raise, launch, hire, expansion, or regulatory move
+    - 16–20: an active, current window where delay has a cost
 
     For each criterion provide the score and a single sentence of evidence.
   expected_output: >
@@ -71,22 +104,26 @@ qualification_score_task:
     - Recent signals: {recent_signals}
     - Notes: {notes}
 
-    First score the remaining criterion:
+    RESEARCH REPORT (use this as the factual source; do not invent facts):
+    {research_report}
 
-    decision_maker_access (0–20): is the contact a founder, C-level,
-    or a strong influencer we can realistically reach? Score higher
-    for direct economic buyers and lower for mid-level contacts with
-    no budget authority.
+    First score the remaining criterion using these anchors:
+
+    decision_maker_access (0–20):
+    - 0–5: junior or unrelated contact with no buying influence
+    - 6–10: manager or influencer who cannot approve spend
+    - 11–15: senior leader who can sponsor a commercial engagement
+    - 16–20: founder, C-level, or other economic buyer
 
     Then collect the four scores already produced by the other agents
     (icp_fit, growth_indicators, budget_signal, timing_signal) and
     combine them with decision_maker_access to compute total_score
-    (sum of all five, 0–100).
+    (sum of all five, 0–100). Do not invent a different total.
 
     Set qualified = true ONLY if total_score >= {threshold}.
     Echo {threshold} back as the threshold value.
     Keep overall reasoning to 2–4 sharp sentences citing the strongest
-    signals.
+    signals from the research report and lead fields.
   expected_output: >
     A structured LeadScore with these exact fields:
     - icp_fit: score (0-20) and rationale
@@ -100,4 +137,3 @@ qualification_score_task:
     - reasoning: 2-4 sentences citing the strongest positive and
       negative signals that drove the verdict
   agent: lead_qualifier
-  output_file: output/qualification_report.md

@@ -13,6 +13,9 @@ pain_severity_task:
     - Buyer context: {buyer_context}
     - Primary trigger: {primary_trigger}
 
+    RESEARCH REPORT (ground scores in this report; do not invent facts):
+    {research_report}
+
     PAIN POINTS TO RATE
     Operational: {operational_pain_points}
     Strategic: {strategic_pain_points}
@@ -61,6 +64,9 @@ service_opportunity_task:
     - Industry: {industry}
     - Revenue: {annual_revenue}
     - Funding stage: {funding_stage}
+
+    RESEARCH REPORT (ground scores in this report; do not invent facts):
+    {research_report}
 
     PAIN POINTS TO RATE
     Operational: {operational_pain_points}
@@ -113,6 +119,9 @@ pain_priority_task:
     is to combine them into a single priority map and make a clear
     recommendation on which pain to lead with.
 
+    RESEARCH REPORT (ground the recommendation in this report):
+    {research_report}
+
     SCORING
     Compute priority_score for each pain as:
       priority_score = (buyer_impact_score * 0.55) + (service_opportunity_score * 0.45)
@@ -155,4 +164,3 @@ pain_priority_task:
     - strategic_note: 1-2 sentences on the overall pattern across this
       lead's pain landscape and what it tells us about their buying moment
   agent: priority_strategist
-  output_file: output/pain_priority_map.md

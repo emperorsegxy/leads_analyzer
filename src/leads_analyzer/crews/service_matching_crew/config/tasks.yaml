@@ -11,6 +11,10 @@ catalogue_mapping_task:
     - Primary trigger: {primary_trigger}
     - Operational pain points: {operational_pain_points}
     - Strategic pain points: {strategic_pain_points}
+    - Lead pain from rating: {lead_pain}
+
+    RESEARCH REPORT (ground every claim in this report; do not invent facts):
+    {research_report}
 
     OUR SERVICE CATALOGUE
     {service_catalogue}
@@ -48,7 +52,11 @@ fit_scoring_task:
     - Funding stage: {funding_stage}
     - Employees: {employee_count}
     - Primary trigger: {primary_trigger}
+    - Lead pain from rating: {lead_pain}
     - Buyer context: {buyer_context}
+
+    RESEARCH REPORT:
+    {research_report}
 
     SCORING DIMENSIONS (each 1–10):
     fit_score — how well does this service match the company's profile,
@@ -83,13 +91,19 @@ service_recommendation_task:
     - Contact: {contact_name}, {contact_title}
     - Industry: {industry}
     - Primary trigger: {primary_trigger}
+    - Lead pain from rating: {lead_pain}
+    - Lead pain reasoning: {lead_pain_reasoning}
     - Messaging angle: {messaging_angle}
     - Buyer context: {buyer_context}
 
+    RESEARCH REPORT (ground every claim in this report; do not invent facts):
+    {research_report}
+
     Your job:
     1. Pick the single headline service — the one to lead with in the
-       first conversation. It must be the sharpest nexus between their
-       most urgent pain and our highest-fit, highest-impact service.
+       first conversation. Prefer the service that addresses {lead_pain}.
+       It must be the sharpest nexus between their most urgent pain and
+       our highest-fit, highest-impact service.
        If two services are close, pick the one that earns the meeting
        fastest, not the biggest deal.
 
@@ -123,4 +137,3 @@ service_recommendation_task:
     - recommendation_reasoning: 3-5 sentences grounded in specific
       lead signals
   agent: solutions_consultant
-  output_file: output/service_recommendation.md

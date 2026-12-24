@@ -17,6 +17,10 @@ buyer_context_task:
     - Recent signals: {recent_signals}
     - Notes: {notes}
 
+    RESEARCH REPORT (ground every claim in this report or the lead fields;
+    use search tools only to confirm a fact that the report leaves open):
+    {research_report}
+
     Produce:
     1. A 3-5 sentence portrait of what life looks like from this buyer's
        chair right now — their role pressures, what they own, and what
@@ -24,9 +28,12 @@ buyer_context_task:
     2. The 3 KPIs or outcomes they are most likely measured against.
     3. The emotional undercurrent: are they firefighting, growth-hungry,
        under board pressure, cautious, or something else?
+
+    Write in third person ("the buyer is...", "{contact_name} owns...").
+    Do not use second person. Later stages reuse this text as analyst notes.
   expected_output: >
     A buyer context block with three clearly labelled sections:
-    - Buyer Portrait (3-5 sentences in second person, "you are...")
+    - Buyer Portrait (3-5 sentences in third person)
     - Key KPIs (bulleted list of 3 metrics or outcomes)
     - Emotional Mode (1-2 sentences on their likely mindset and urgency)
   agent: buyer_persona_analyst
@@ -47,6 +54,10 @@ operational_pain_task:
     - Funding stage: {funding_stage}
     - Recent signals: {recent_signals}
     - Notes: {notes}
+
+    RESEARCH REPORT (ground every claim in this report or the lead fields;
+    use search tools only to confirm a fact that the report leaves open):
+    {research_report}
 
     For each pain point identify:
     - What the pain is (concrete, specific)
@@ -79,6 +90,10 @@ strategic_pain_task:
     - Recent signals: {recent_signals}
     - Notes: {notes}
 
+    RESEARCH REPORT (ground every claim in this report or the lead fields;
+    use search tools only to confirm a fact that the report leaves open):
+    {research_report}
+
     For each strategic challenge identify:
     - What the challenge is at a business level
     - The external driver (market, competitive, regulatory, economic)
@@ -107,10 +122,12 @@ pain_points_synthesis_task:
     walk into a first call. It should help them speak the buyer's
     language, reference their world, and ask the questions that unlock
     the conversation.
+
+    Keep buyer_context in third person. Do not switch to "you" or "your".
   expected_output: >
     A structured BuyerPainProfile with these sections:
-    - buyer_context: the buyer portrait and emotional mode (synthesised
-      from buyer_context_task)
+    - buyer_context: the buyer portrait and emotional mode in third
+      person (synthesised from buyer_context_task)
     - operational_pain_points: list of pain points, each with description,
       urgency (high/medium/low), and consequence
     - strategic_pain_points: list of pain points, each with description,
@@ -122,4 +139,3 @@ pain_points_synthesis_task:
     - discovery_questions: 4-6 open questions to validate and deepen
       these pain points in a first conversation
   agent: buyer_persona_analyst
-  output_file: output/pain_points_report.md

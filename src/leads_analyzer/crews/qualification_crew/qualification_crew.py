@@ -1,7 +1,9 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from crewai import Agent, Crew, Process, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
+
+from leads_analyzer.paths import output_dir
 
 
 class CriterionScore(BaseModel):
@@ -19,6 +21,19 @@ class LeadScore(BaseModel):
     threshold: int
     qualified: bool
     reasoning: str
+
+    @model_validator(mode="after")
+    def enforce_score_and_threshold(self):
+        total = (
+            self.icp_fit.score
+            + self.budget_signal.score
+            + self.timing_signal.score
+            + self.decision_maker_access.score
+            + self.growth_indicators.score
+        )
+        self.total_score = total
+        self.qualified = total >= self.threshold
+        return self
 
 
 @CrewBase
@@ -69,6 +84,7 @@ class QualificationCrew:
         return Task(
             config=self.tasks_config["qualification_score_task"],  # type: ignore[index]
             output_pydantic=LeadScore,
+            output_file=str(output_dir() / "qualification_report.md"),
         )
 
     @crew

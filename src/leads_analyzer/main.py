@@ -2,34 +2,40 @@
 import json
 import sys
 
+from leads_analyzer.catalogue import format_catalogue_for_prompt
+from leads_analyzer.env import load_env, missing_runtime_keys, sender_identity
 from leads_analyzer.flows.leads_flow import LeadsAnalyzerFlow
 
-# ---------------------------------------------------------------------------
-# Default service catalogue — replace or extend with your actual offerings
-# ---------------------------------------------------------------------------
-DEFAULT_SERVICE_CATALOGUE = """
-- Growth Strategy Consulting: end-to-end go-to-market strategy for companies
-  entering new markets or scaling an existing motion. Best for post-Series A
-  companies and SMEs preparing for cross-border expansion.
+# Local 3GS catalogue, used when a caller wants to inspect the default offering list.
+# The flow loads this same catalogue if Pinecone lookup is unavailable or empty.
+DEFAULT_SERVICE_CATALOGUE = format_catalogue_for_prompt()
 
-- Revenue Operations Setup: building or rebuilding the CRM, pipeline, and
-  reporting infrastructure that underpins a scalable sales team. Best for
-  companies whose ops have not kept pace with headcount growth.
 
-- Outbound Sales Programme: designing and running a structured outbound
-  function — ICP definition, sequencing, playbooks, and SDR coaching.
-  Best for companies that rely heavily on inbound and want to add a
-  predictable outbound channel.
+def _lead_with_defaults(lead: dict) -> dict:
+    load_env()
+    identity = sender_identity()
+    payload = dict(lead)
+    payload.setdefault("threshold", 60)
+    payload.setdefault("service_catalogue", "")
+    payload.setdefault("sender_name", identity["sender_name"])
+    payload.setdefault("sender_title", identity["sender_title"])
+    payload.setdefault("sender_company", identity["sender_company"])
+    return payload
 
-- Market Entry Advisory: research, partner identification, regulatory
-  mapping, and go-to-market plan for companies expanding into a new geography.
-  Best for fintechs and professional services firms entering Africa, the
-  Middle East, or emerging markets. 
 
-- Commercial Due Diligence: independent assessment of a target company's
-  revenue quality, pipeline health, and go-to-market strategy. Best for
-  PE/VC investors ahead of a transaction.
-"""
+def _run_flow(lead: dict) -> None:
+    missing = missing_runtime_keys()
+    if missing:
+        raise SystemExit(
+            "Missing required API keys: "
+            + ", ".join(missing)
+            + ". Copy .env.example to .env and fill in the values."
+        )
+    flow = LeadsAnalyzerFlow()
+    try:
+        flow.kickoff(inputs=_lead_with_defaults(lead))
+    except Exception as exc:
+        raise SystemExit(f"Pipeline failed: {exc}") from exc
 
 
 def kickoff():
@@ -48,9 +54,7 @@ def kickoff():
         "threshold": 60,
         "service_catalogue": "",
     }
-
-    flow = LeadsAnalyzerFlow()
-    flow.kickoff(inputs=lead)
+    _run_flow(lead)
 
 
 def run_with_trigger():
@@ -68,11 +72,7 @@ def run_with_trigger():
     except json.JSONDecodeError as exc:
         raise SystemExit(f"Invalid JSON payload: {exc}") from exc
 
-    payload.setdefault("threshold", 60)
-    payload.setdefault("service_catalogue", DEFAULT_SERVICE_CATALOGUE)
-
-    flow = LeadsAnalyzerFlow()
-    flow.kickoff(inputs=payload)
+    _run_flow(payload)
 
 
 def plot():
