@@ -7,16 +7,28 @@ icp_and_growth_task:
 
     IDEAL CUSTOMER PROFILE
     We sell 3GS Network commercial services: growth visibility, commercial
-    intelligence, and commercial growth partnerships. Best-fit leads are:
-    - Fintechs, payment companies, PSPs, SaaS, and B2B professional firms
-    - Growth-stage or scaling SMEs, typically about 20–500 employees
-    - Companies expanding across markets, launching products, or building
-      partnerships, merchant networks, or outbound pipeline
-    - Buyers who need visibility, market intelligence, or commercial
-      execution support rather than a generic brand campaign
-    Weaker fit: pre-revenue experiments, companies with no commercial
-    motion, consumer-only brands with no B2B buyer, or enterprises whose
-    buying process we cannot realistically enter.
+    intelligence, and commercial growth partnerships. Use the catalogue
+    below as the reference for who 3GS sells to. Best-fit leads are:
+    - Startups, small companies, SMEs, and mid-sized companies that are
+      growing or have growth potential
+    - Founders, professional firms, new ventures, and operating businesses
+      with a commercial motion (products, customers, partners, or sales)
+    - Companies that may need visibility, content, market intelligence,
+      customer discovery, partnerships, or commercial execution — even if
+      they are not yet looking for a vendor
+    - Industries across the catalogue, including fintech, SaaS, B2B
+      services, real estate, travel, consumer brands, and professional
+      services. Fintech/PSP/SaaS is one buyer group, not the whole ICP.
+    Small scale, a headcount under 20, or undisclosed funding or revenue
+    is not, by itself, a reason to score ICP fit or growth low. Many
+    catalogue buyers are startups and SMEs, with entry products from
+    about GBP 500.
+    Weaker fit, and still able to fail: companies with no commercial
+    motion, dormant or hobby projects with no customers or offer, or
+    organisations that clearly cannot use any 3GS service.
+
+    SERVICE CATALOGUE (who 3GS sells to; do not invent lead facts from it):
+    {service_catalogue}
 
     LEAD
     - Company: {company_name}
@@ -35,27 +47,35 @@ icp_and_growth_task:
     Treat [unverified] claims as unconfirmed. Treat [inference: ...] as
     inferences. If employee count, revenue, location, or industry is
     listed as disputed, do not score as if either the lead input or the
-    research figure were settled.
+    research figure were settled. Disputed or unverified size is not
+    evidence that the company is too small to fit.
 
     SIGNAL RECENCY
     {recency_notes}
     A growth signal counts as recent only when it has a source link and a
     date or as-of period within 12 months of {today}. Undated signals are
     not confirmed recent. Stale news is dated, not current momentum.
+    Growth potential can still be scored from an operating commercial
+    motion, products, customers, or a stated expansion path, even when a
+    funding round is not confirmed.
 
     icp_fit (0–20):
-    - 0–5: outside the ICP (wrong industry, no commercial motion, or
-      unreachable buying process)
-    - 6–10: partial fit (adjacent industry or stage, limited evidence)
-    - 11–15: good fit (matches industry or stage, some expansion or
-      commercial need)
-    - 16–20: tight fit (fintech/PSP/SaaS/B2B services, scaling, and a
-      clear commercial-growth need)
+    - 0–5: outside the ICP (no commercial motion, or clearly cannot use
+      any 3GS service)
+    - 6–10: partial fit (some commercial activity, but little evidence
+      that a 3GS visibility, intelligence, or growth service would help)
+    - 11–15: good fit (startup, small company, SME, or mid-sized company
+      with a commercial motion and a plausible 3GS need, including growth
+      potential)
+    - 16–20: tight fit (in-profile buyer with a clear commercial-growth,
+      visibility, or intelligence need that a catalogue service addresses)
 
     growth_indicators (0–20):
-    - 0–5: no evidence of momentum
-    - 6–10: modest or dated signals
-    - 11–15: clear recent growth, hiring, launch, or expansion
+    - 0–5: no commercial motion and no evidence of momentum or potential
+    - 6–10: modest, dated, or thinly evidenced signals
+    - 11–15: operating company with growth potential, a recent commercial
+      move (rebrand, launch, hiring, partnership, or expansion), or a
+      visible need to grow
     - 16–20: multiple current signals of expansion or commercial build-out
 
     For each criterion provide the score and a single sentence of evidence
@@ -72,6 +92,9 @@ signals_analysis_task:
     budget_signal and timing_signal. Each criterion is scored 0–20. Use
     the scoring anchors below so the same evidence produces the same band
     on every run. Judge timing against {today}.
+
+    SERVICE CATALOGUE (price and buyer context; do not invent lead facts):
+    {service_catalogue}
 
     LEAD
     - Company: {company_name}
@@ -97,17 +120,34 @@ signals_analysis_task:
     Undated signals are not confirmed recent and cannot support a high
     timing score.
 
+    BUDGET STANDARD
+    3GS sells to startups, small companies, SMEs, mid-sized companies,
+    founders, and professional firms. Entry products start at about
+    GBP 500. Score whether the company can plausibly fund a paid 3GS
+    engagement at that range, not whether it can fund an enterprise or
+    "premium" programme. Small scale, undisclosed funding, or unpublished
+    revenue is not, by itself, a reason to score budget low. An operating
+    company with products, customers, partners, or a commercial offer can
+    usually buy an entry or mid-catalogue service. Fail budget only when
+    there is no commercial motion, or the organisation clearly cannot use
+    or pay for any 3GS service.
+
     budget_signal (0–20):
-    - 0–5: no evidence they can fund a paid engagement
-    - 6–10: small or uncertain capacity
-    - 11–15: revenue, funding, or size suggests they can buy
-    - 16–20: clear capacity (funded, revenue-generating, or enterprise
-      budget signals)
+    - 0–5: no commercial motion, or no evidence they can fund even an
+      entry paid engagement
+    - 6–10: very early or uncertain capacity, with little commercial
+      activity
+    - 11–15: operating startup, SME, or mid-sized company whose products,
+      customers, or commercial motion suggest they can buy; undisclosed
+      funding is not a penalty
+    - 16–20: clear capacity (funded, revenue-generating, or established
+      size with budget signals)
 
     timing_signal (0–20):
     - 0–5: no current trigger
     - 6–10: weak or stale timing signal
-    - 11–15: a recent raise, launch, hire, expansion, or regulatory move
+    - 11–15: a recent raise, launch, hire, expansion, rebrand,
+      repositioning, partnership move, or regulatory change
     - 16–20: an active, current window where delay has a cost
 
     For each criterion provide the score and a single sentence of evidence.
@@ -143,6 +183,14 @@ qualification_score_task:
     Treat [unverified] claims as unconfirmed. Treat [inference: ...] as
     inferences. If a field is disputed, keep both values visible in the
     reasoning rather than choosing one.
+
+    QUALIFICATION STANDARD
+    Startups, small companies, SMEs, and mid-sized companies with a
+    commercial motion and growth potential are in profile. Small scale or
+    undisclosed funding alone is not a reason to treat the lead as
+    limited potential. Keep the verdict meaningful: a company with no
+    commercial motion, or that clearly cannot use any 3GS service, can
+    still fail the threshold.
 
     First score the remaining criterion using these anchors:
 
