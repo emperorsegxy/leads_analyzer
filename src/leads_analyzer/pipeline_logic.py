@@ -8,9 +8,9 @@ from typing import Any, Iterable, Mapping, Sequence
 # Draft/validate attempts per lead. The validator crew's YAML prompts state this number too.
 MAX_EMAIL_ITERATIONS = 10
 
-# gpt-5 list prices (USD per 1M tokens), Dec 2026.
-GPT5_INPUT_PER_M = 1.250
-GPT5_OUTPUT_PER_M = 10.000
+# gpt-6.2-sol list prices (USD per 1M tokens), Dec 2026.
+GPT62_SOL_INPUT_PER_M = 2.000
+GPT62_SOL_OUTPUT_PER_M = 10.000
 
 # gpt-4o-mini list prices (USD per 1M tokens), Dec 2026.
 GPT4O_MINI_INPUT_PER_M = 0.150
@@ -23,10 +23,10 @@ DEEPSEEK_FLASH_OFFPEAK_OUTPUT_PER_M = 0.600
 DEEPSEEK_FLASH_PEAK_INPUT_PER_M = 0.300
 DEEPSEEK_FLASH_PEAK_OUTPUT_PER_M = 1.200
 
-# Agents in this pipeline: most use DeepSeek Flash, some gpt-4o-mini, and the email writer gpt-5.
+# Agents in this pipeline: most use DeepSeek Flash, some gpt-4o-mini, and the email writer gpt-6.2-sol.
 # Counted from the crew YAML llm fields (research lead_researcher runs two tasks).
 DEEPSEEK_AGENT_WEIGHT = 13
-GPT5_AGENT_WEIGHT = 1
+GPT62_SOL_AGENT_WEIGHT = 1
 GPT4O_MINI_AGENT_WEIGHT = 8
 
 BLOCKING_EMAIL_CRITERIA = (
@@ -154,14 +154,14 @@ def blended_token_prices(now: datetime | None = None) -> tuple[float, float]:
     deepseek_out = (
         DEEPSEEK_FLASH_PEAK_OUTPUT_PER_M if is_deepseek_peak(now) else DEEPSEEK_FLASH_OFFPEAK_OUTPUT_PER_M
     )
-    total_weight = DEEPSEEK_AGENT_WEIGHT + GPT4O_MINI_AGENT_WEIGHT + GPT5_AGENT_WEIGHT
+    total_weight = DEEPSEEK_AGENT_WEIGHT + GPT4O_MINI_AGENT_WEIGHT + GPT62_SOL_AGENT_WEIGHT
     input_price = (
         (DEEPSEEK_AGENT_WEIGHT * deepseek_in) + (GPT4O_MINI_AGENT_WEIGHT * GPT4O_MINI_INPUT_PER_M)
-        + (GPT5_AGENT_WEIGHT * GPT5_INPUT_PER_M)
+        + (GPT62_SOL_AGENT_WEIGHT * GPT62_SOL_INPUT_PER_M)
     ) / total_weight
     output_price = (
         (DEEPSEEK_AGENT_WEIGHT * deepseek_out) + (GPT4O_MINI_AGENT_WEIGHT * GPT4O_MINI_OUTPUT_PER_M)
-        + (GPT5_AGENT_WEIGHT * GPT5_OUTPUT_PER_M)
+        + (GPT62_SOL_AGENT_WEIGHT * GPT62_SOL_OUTPUT_PER_M)
     ) / total_weight
     return input_price, output_price
 
@@ -184,7 +184,7 @@ def format_cost_summary(
         f"  Prompt tokens : {prompt_tokens:,}\n"
         f"  Output tokens : {completion_tokens:,}\n"
         f"  Total tokens  : {total_tokens:,}\n"
-        f"  Pricing       : blended gpt-4o-mini + gpt-5 + DeepSeek Flash ({peak_note})\n"
+        f"  Pricing       : blended gpt-4o-mini + gpt-6.2-sol + DeepSeek Flash ({peak_note})\n"
         f"  Cost          : ${total_cost:.4f}  "
         f"(input ${input_cost:.4f} + output ${output_cost:.4f})\n"
         f"  Note          : CrewAI reports combined tokens, so this is a weighted estimate."

@@ -58,7 +58,7 @@ email_writer:
     A single fabricated or overclaimed detail gives the recipient an easy
     reason to dismiss everything else in the email. You sign with the
     sender name and company you are given. You never invent a signature.
-  llm: gpt-5
+  llm: gpt-6.2-sol
 
 email_critic:
   role: >
