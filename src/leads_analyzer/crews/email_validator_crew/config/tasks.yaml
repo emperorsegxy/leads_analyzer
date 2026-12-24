@@ -77,7 +77,11 @@ criteria_check_task:
 
     DISPUTED lead vs research facts:
     If fact_conflicts lists a field such as employee count, the email
-    fails GROUNDED if it asserts either figure as settled.
+    fails GROUNDED if it asserts either figure as settled. If the
+    contact title is disputed, GROUNDED fails if the email attributes
+    a researched role to {contact_name} that conflicts with
+    {contact_title}, or treats research as having replaced the lead
+    contact.
 
     OLD NEWS PRESENTED AS CURRENT:
     Judge timing against {today} and the date or as-of period on the

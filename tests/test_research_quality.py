@@ -181,6 +181,8 @@ def test_research_and_later_crew_placeholders_are_supplied():
         "company_name",
         "company_website",
         "service_catalogue",
+        "contact_name",
+        "contact_title",
         "employee_count",
         "annual_revenue",
         "location",
@@ -237,3 +239,103 @@ def test_downstream_inputs_include_citation_and_conflict_notes():
         assert payload["fact_conflicts"] == flow.state.fact_conflicts
         assert payload["today"] == "2026-12-24"
         assert payload["recency_notes"] == flow.state.recency_notes
+
+
+WAKANOW_LEADERSHIP_REPORT = """# Company intelligence report
+
+## Company Overview
+Wakanow.com Limited, founded in 2008, based in Lagos. Online travel company.
+Adebayo Adedeji is Group CEO of Wakanow [source: https://example.com/group-ceo].
+Adenike Macaulay became CEO of Wakanow Nigeria in January 2023 [source: https://example.com/nigeria-ceo].
+
+## Geographic Presence
+Nigeria, plus Ghana.
+
+## Service-Relevant Signals
+- Hiring for fintech partnerships [date: 2026-10] [source: https://example.com/hiring]
+"""
+
+WAKANOW_CONTACT_LEAD = {
+    "company_name": "Wakanow",
+    "contact_name": "Adebayo Adedeji",
+    "contact_title": "CEO",
+    "employee_count": "200-500",
+    "annual_revenue": "$10M-$50M",
+    "location": "Lagos, Nigeria",
+    "industry": "Travels",
+}
+
+
+def test_sample_lead_uses_group_ceo_title():
+    from leads_analyzer.main import SAMPLE_LEAD
+
+    assert SAMPLE_LEAD["contact_name"] == "Adebayo Adedeji"
+    assert SAMPLE_LEAD["contact_title"] == "Group CEO"
+
+
+def test_wakanow_ceo_title_conflicts_with_nigeria_ceo_research():
+    conflicts = detect_lead_research_conflicts(
+        WAKANOW_CONTACT_LEAD,
+        WAKANOW_LEADERSHIP_REPORT,
+    )
+    role = [item for item in conflicts if item.field == "contact_role"]
+    assert role
+    rendered = " ".join(item.render() for item in role)
+    assert "Adebayo Adedeji" in rendered
+    assert "CEO" in rendered
+    assert "Adenike Macaulay" in rendered
+    assert "Group CEO" in rendered
+    reviewed = review_research(WAKANOW_LEADERSHIP_REPORT, lead=WAKANOW_CONTACT_LEAD)
+    assert "Contact title" in reviewed.fact_conflicts
+    assert "Adenike Macaulay" in reviewed.fact_conflicts
+    assert "do not overwrite" in reviewed.fact_conflicts
+    assert "Lead vs Research Conflicts" in reviewed.report
+    # The lead input itself is not rewritten.
+    assert WAKANOW_CONTACT_LEAD["contact_title"] == "CEO"
+
+
+def test_group_ceo_lead_still_flags_a_different_ceo_in_research():
+    lead = dict(WAKANOW_CONTACT_LEAD)
+    lead["contact_title"] = "Group CEO"
+    reviewed = review_research(WAKANOW_LEADERSHIP_REPORT, lead=lead)
+    assert "Contact title" in reviewed.fact_conflicts
+    assert "Adenike Macaulay" in reviewed.fact_conflicts
+    assert lead["contact_title"] == "Group CEO"
+    assert "Group CEO" in reviewed.fact_conflicts
+
+
+def test_matching_contact_title_is_not_a_conflict():
+    report = """## Company Overview
+Adebayo Adedeji is Group CEO of Wakanow [source: https://example.com/group-ceo].
+"""
+    lead = {
+        "company_name": "Wakanow",
+        "contact_name": "Adebayo Adedeji",
+        "contact_title": "Group CEO",
+    }
+    conflicts = detect_lead_research_conflicts(lead, report)
+    assert all(item.field != "contact_role" for item in conflicts)
+
+
+def test_email_stages_receive_contact_role_conflict_notes():
+    flow = LeadsAnalyzerFlow()
+    flow.state.company_name = "Wakanow"
+    flow.state.contact_name = "Adebayo Adedeji"
+    flow.state.contact_title = "Group CEO"
+    reviewed = review_research(
+        WAKANOW_LEADERSHIP_REPORT,
+        lead={
+            "company_name": "Wakanow",
+            "contact_name": "Adebayo Adedeji",
+            "contact_title": "Group CEO",
+        },
+    )
+    flow.state.fact_conflicts = reviewed.fact_conflicts
+    email = SimpleNamespace(subject_line="Subject", body="Body", word_count=160)
+    drafter = flow._email_drafter_inputs("", [], [])
+    validator = flow._email_validator_inputs(email, 1)
+    for payload in (drafter, validator):
+        assert payload["contact_title"] == "Group CEO"
+        assert "Contact title" in payload["fact_conflicts"]
+        assert "Adenike Macaulay" in payload["fact_conflicts"]
+        assert payload["contact_title"] != "CEO"

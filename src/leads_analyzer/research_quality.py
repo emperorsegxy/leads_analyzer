@@ -106,7 +106,29 @@ LEAD_FIELDS = (
     ("annual_revenue", "Annual revenue"),
     ("location", "Location"),
     ("industry", "Industry"),
+    ("contact_name", "Contact name"),
+    ("contact_title", "Contact title"),
 )
+
+PERSON_NAME_RE = re.compile(
+    r"\b([A-Z][a-z]+(?:\s+[A-Z]\.)?(?:\s+[A-Z][a-z]+)+)\b"
+)
+TITLE_PHRASE_RE = re.compile(
+    r"\b("
+    r"Group\s+Chief\s+Executive(?:\s+Officer)?|"
+    r"Group\s+CEO|"
+    r"Chief\s+Executive(?:\s+Officer)?|"
+    r"CEO|"
+    r"CFO|COO|CTO|CMO|"
+    r"Co-?Founder|Founder|"
+    r"Managing\s+Director|"
+    r"President|"
+    r"Chair(?:man|woman|person)?|"
+    r"Country\s+Manager"
+    r")\b",
+    re.IGNORECASE,
+)
+CEO_FAMILY = {"ceo", "group ceo"}
 
 
 @dataclass
@@ -117,6 +139,13 @@ class FactConflict:
     research_value: str
 
     def render(self) -> str:
+        if self.field in {"contact_title", "contact_name", "contact_role"}:
+            return (
+                f"- {self.label}: lead input `{self.lead_value}` vs research "
+                f"`{self.research_value}`. Treat this contact role as disputed; "
+                f"do not attribute a title from research and do not overwrite "
+                f"the lead contact."
+            )
         return (
             f"- {self.label}: lead input `{self.lead_value}` vs research "
             f"`{self.research_value}`. Treat this field as disputed; do not "
@@ -148,6 +177,8 @@ def _as_mapping(lead: Any) -> dict[str, str]:
     for key, _label in LEAD_FIELDS:
         data[key] = str(getattr(lead, key, "") or "")
     data["company_name"] = str(getattr(lead, "company_name", "") or "")
+    data["contact_name"] = str(getattr(lead, "contact_name", "") or "")
+    data["contact_title"] = str(getattr(lead, "contact_title", "") or "")
     return data
 
 
@@ -454,7 +485,169 @@ def extract_research_industry_text(report: str) -> str:
     return overview.strip()
 
 
-def detect_lead_research_conflicts(lead: Any, report: str) -> list[FactConflict]:
+def normalize_title(title: str) -> str:
+    text = _normalize_text(title)
+    replacements = (
+        ("group chief executive officer", "group ceo"),
+        ("group chief executive", "group ceo"),
+        ("chief executive officer", "ceo"),
+        ("chief executive", "ceo"),
+    )
+    for source, dest in replacements:
+        text = text.replace(source, dest)
+    return text
+
+
+def title_core(title: str) -> str:
+    text = normalize_title(title)
+    text = re.sub(r"\bof\b.*", "", text).strip()
+    text = re.sub(r"\b(?:the|a|an|new|current)\b", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def titles_equivalent(lead_title: str, research_title: str) -> bool:
+    lead_core = title_core(lead_title)
+    research_core = title_core(research_title)
+    if not lead_core or not research_core:
+        return True
+    return lead_core == research_core
+
+
+def titles_confusable(lead_title: str, research_title: str) -> bool:
+    """CEO and Group CEO are different roles that outreach can easily mix up."""
+    lead_core = title_core(lead_title)
+    research_core = title_core(research_title)
+    if not lead_core or not research_core:
+        return False
+    if lead_core == research_core:
+        return True
+    return lead_core in CEO_FAMILY and research_core in CEO_FAMILY
+
+
+def names_match(contact_name: str, found_name: str) -> bool:
+    contact = _normalize_text(contact_name)
+    found = _normalize_text(found_name)
+    if not contact or not found:
+        return False
+    return contact == found or contact in found or found in contact
+
+
+NON_PERSON_TOKENS = {
+    "wakanow", "nigeria", "ghana", "senegal", "lagos", "london", "africa",
+    "limited", "company", "group", "online", "travel", "united", "kingdom",
+    "january", "february", "march", "april", "june", "july", "august",
+    "september", "october", "november", "december", "service", "relevant",
+    "signals", "research", "quality", "checks", "overview", "presence",
+}
+
+
+def _looks_like_person_name(name: str, company_name: str = "") -> bool:
+    tokens = _normalize_text(name).split()
+    if len(tokens) < 2:
+        return False
+    company_tokens = set(_normalize_text(company_name).split())
+    if any(token in NON_PERSON_TOKENS or token in company_tokens for token in tokens):
+        return False
+    return True
+
+
+def extract_person_title_pairs(
+    text: str,
+    company_name: str = "",
+) -> list[tuple[str, str, str]]:
+    """Return (person, title, source line) mentions from research text."""
+    pairs: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line or HEADING_RE.match(line):
+            continue
+        names = [
+            match
+            for match in PERSON_NAME_RE.finditer(line)
+            if _looks_like_person_name(match.group(1), company_name)
+        ]
+        titles = list(TITLE_PHRASE_RE.finditer(line))
+        if not names or not titles:
+            continue
+        for name_match in names:
+            person = name_match.group(1).strip()
+            nearest = min(
+                titles,
+                key=lambda item: min(
+                    abs(item.start() - name_match.end()),
+                    abs(name_match.start() - item.end()),
+                ),
+            )
+            title = nearest.group(1).strip()
+            key = (_normalize_text(person), title_core(title))
+            if key in seen:
+                continue
+            seen.add(key)
+            pairs.append((person, title, line))
+    return pairs
+
+
+def detect_contact_role_conflicts(
+    lead: Any,
+    report: str,
+    recent_signals: str = "",
+) -> list[FactConflict]:
+    """Flag when research names a different person or role for the contact.
+
+    The lead title is left unchanged. Later stages see both values.
+    """
+    data = _as_mapping(lead)
+    contact_name = data.get("contact_name", "").strip()
+    contact_title = data.get("contact_title", "").strip()
+    if not contact_name and not contact_title:
+        return []
+
+    haystack = f"{report or ''}\n{recent_signals or ''}"
+    pairs = extract_person_title_pairs(haystack, data.get("company_name", ""))
+    conflicts: list[FactConflict] = []
+    seen_research: set[str] = set()
+
+    for person, title, line in pairs:
+        research_value = f"{person}, {title}"
+        if contact_name and names_match(contact_name, person):
+            if contact_title and not titles_equivalent(contact_title, title):
+                key = f"role:{research_value}"
+                if key not in seen_research:
+                    seen_research.add(key)
+                    conflicts.append(
+                        FactConflict(
+                            field="contact_role",
+                            label="Contact title",
+                            lead_value=f"{contact_name}, {contact_title}".strip(", "),
+                            research_value=research_value,
+                        )
+                    )
+            continue
+        if contact_title and titles_confusable(contact_title, title):
+            key = f"person:{research_value}"
+            if key not in seen_research:
+                seen_research.add(key)
+                conflicts.append(
+                    FactConflict(
+                        field="contact_role",
+                        label="Contact title",
+                        lead_value=(
+                            f"{contact_name}, {contact_title}".strip(", ")
+                            if contact_name
+                            else contact_title
+                        ),
+                        research_value=research_value,
+                    )
+                )
+    return conflicts
+
+
+def detect_lead_research_conflicts(
+    lead: Any,
+    report: str,
+    recent_signals: str = "",
+) -> list[FactConflict]:
     data = _as_mapping(lead)
     conflicts: list[FactConflict] = []
 
@@ -509,6 +702,8 @@ def detect_lead_research_conflicts(lead: Any, report: str) -> list[FactConflict]
                 research_value=research_industry.splitlines()[0][:120],
             )
         )
+
+    conflicts.extend(detect_contact_role_conflicts(lead, report, recent_signals))
     return conflicts
 
 
@@ -719,8 +914,8 @@ def review_research(
     labelled = annotate_dated_event_lines(labelled, as_of)
     sources = extract_source_labels(labelled)
     unverified = collect_unverified_claims(labelled)
-    conflicts = detect_lead_research_conflicts(lead, labelled)
     annotated_signals = annotate_recent_signals(recent_signals, labelled, as_of)
+    conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
     contradictions = detect_contradictions(labelled, annotated_signals)
     recency_notes = format_recency_notes(annotated_signals, as_of, labelled)
     result = ResearchQualityResult(

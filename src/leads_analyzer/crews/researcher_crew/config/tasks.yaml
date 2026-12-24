@@ -18,6 +18,7 @@ company_profile_task:
     every key fact.
 
     LEAD-SUPPLIED FACTS — compare, do not copy blindly
+    - Contact: {contact_name}, {contact_title}
     - Employees: {employee_count}
     - Revenue: {annual_revenue}
     - Location: {location}
@@ -27,6 +28,9 @@ company_profile_task:
 
     If a sourced finding disagrees with a lead-supplied fact, keep both
     values and say they conflict. Do not silently replace one with the other.
+    If research names a different person or a different role for
+    {contact_name}, record both the lead title and the researched role.
+    Do not rewrite the lead contact as someone else.
 
     CITATION RULES
     - Every key factual claim needs a source: a URL or a named source
@@ -71,7 +75,8 @@ company_profile_task:
     a catalogue trigger, or "none observed." Each of those signals needs
     a date or as-of period and a source. Label any interpreted signal
     as [inference: ...]. If employee count, location, or industry conflicts
-    with the lead-supplied facts, list both values.
+    with the lead-supplied facts, list both values. If the contact name
+    or title conflicts with a sourced leadership finding, list both.
   agent: lead_researcher
 
 financial_research_task:
@@ -198,6 +203,7 @@ research_report_task:
     that date on the same line. Do not drop dates while compiling.
 
     LEAD-SUPPLIED FACTS
+    - Contact: {contact_name}, {contact_title}
     - Employees: {employee_count}
     - Revenue: {annual_revenue}
     - Location: {location}
@@ -205,7 +211,9 @@ research_report_task:
 
     If the compiled research disagrees with a lead-supplied fact, add a
     Lead vs Research Conflicts note that shows both values. Do not pick
-    one silently.
+    one silently. If research names a different person or a different
+    role for {contact_name}, keep the lead contact unchanged and list
+    both the lead title and the researched role.
 
     CITATION AND INFERENCE RULES
     - Key factual claims keep [source: URL or named source] or are marked

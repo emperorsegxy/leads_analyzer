@@ -252,6 +252,45 @@ Nigeria, plus Ghana, Senegal, UK
     assert any("Carlyle" in issue or "not confirmed recent" in issue for issue in specific)
 
 
+WAKANOW_FINTECH_UNDATED_SIGNAL = (
+    "Growth in fintech services, with active recruitment for partnerships, "
+    "pointing toward a focus on merchant acquisition."
+)
+
+
+def test_ordinary_word_overlap_does_not_match_an_undated_signal():
+    email = (
+        WAKANOW_EMAIL
+        + " I wanted to focus on how that shows up in the pipeline."
+    )
+    issues = email_recency_issues(
+        email,
+        recent_signals=f"- {WAKANOW_FINTECH_UNDATED_SIGNAL}",
+        today=TODAY,
+        company_name="Wakanow",
+    )
+    assert issues == []
+    assert all("merchant acquisition" not in issue.lower() for issue in issues)
+    assert all("focus" not in issue.lower() for issue in issues)
+
+
+def test_wakanow_stale_email_is_not_flagged_against_unrelated_fintech_signal():
+    issues = email_recency_issues(
+        WAKANOW_EMAIL,
+        recent_signals=(
+            WAKANOW_STALE_SIGNALS
+            + f"- {WAKANOW_FINTECH_UNDATED_SIGNAL}\n"
+        ),
+        today=TODAY,
+        company_name="Wakanow",
+    )
+    assert issues
+    assert any("Carlyle" in issue or "2018" in issue for issue in issues)
+    assert any("2023" in issue or "expansion" in issue.lower() or "UK" in issue for issue in issues)
+    assert all("merchant acquisition" not in issue.lower() for issue in issues)
+    assert all("fintech services" not in issue.lower() for issue in issues)
+
+
 def test_passing_validation_stays_passed_when_recency_gate_finds_nothing():
     validation = apply_email_recency_gate(_passing_validation(), [])
     assert email_passes(validation) is True
