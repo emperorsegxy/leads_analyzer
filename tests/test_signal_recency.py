@@ -12,6 +12,8 @@ from leads_analyzer.signal_recency import (
     apply_email_recency_gate,
     classify_period,
     email_recency_issues,
+    format_recency_notes,
+    looks_like_event_line,
     parse_as_of_period,
 )
 
@@ -309,3 +311,272 @@ def test_apply_recency_gate_works_on_simple_namespace():
     assert gated.grounded.verdict == "fail"
     assert gated.urgent.verdict == "fail"
     assert gated.verdict == "failed"
+
+
+COMPANY = "Wakanow"
+CONTACT = "Adebayo Adedeji"
+SENDER_NAME = "Segun Adewale"
+SENDER_COMPANY = "3GS Network"
+HEADLINE_SERVICE = "Revenue operations review"
+
+
+def _gate(email: str, **kwargs):
+    return email_recency_issues(
+        email,
+        today=TODAY,
+        company_name=COMPANY,
+        contact_name=CONTACT,
+        sender_name=SENDER_NAME,
+        sender_company=SENDER_COMPANY,
+        headline_service=HEADLINE_SERVICE,
+        **kwargs,
+    )
+
+
+def test_contact_greeting_does_not_match_stale_appointment():
+    email = (
+        "Adebayo,\n\n"
+        "I work with commercial teams on coverage gaps. "
+        "Would you be open to a 20-minute call?"
+    )
+    report = (
+        "Adebayo Adedeji was appointed Group CEO in January 2023 "
+        "[source: https://a.com/n]"
+    )
+    assert _gate(email, report=report) == []
+
+
+def test_recent_ghana_launch_does_not_flag_stale_ghana_office():
+    email = (
+        "Adebayo,\n\n"
+        "The Ghana launch in October looks like a useful hook for partner coverage. "
+        "Would you be open to a 20-minute call?"
+    )
+    signals = """
+- Wakanow launched flights in Ghana [date: 2026-10-01] [source: https://a.com/x]
+- Wakanow opened a Ghana office in 2023 [source: https://a.com/y]
+"""
+    assert _gate(email, recent_signals=signals) == []
+
+
+def test_open_to_a_call_does_not_match_undated_open_roles():
+    email = "Would you be open to a 20-minute call?"
+    signals = "- Wakanow has open finance roles [source: https://a.com/jobs]"
+    assert _gate(email, recent_signals=signals) == []
+
+
+def test_sentence_start_once_does_not_match_undated_signal():
+    email = (
+        "Once we have a clearer picture of the booking flow, I can share a short plan. "
+        "Would you be open to a 20-minute call?"
+    )
+    signals = "- Once the new desk is staffed, coverage should improve [source: https://a.com/z]"
+    assert _gate(email, recent_signals=signals) == []
+
+
+def test_partnership_word_does_not_match_undated_hiring_line():
+    email = (
+        "A partnership on settlement coverage could help the commercial team. "
+        "Would you be open to a 20-minute call?"
+    )
+    signals = "- Seeking a partnership manager [source: https://a.com/j]"
+    assert _gate(email, recent_signals=signals) == []
+
+
+def test_stale_carlyle_investment_still_flags_current_hook():
+    email = "Your recent $40M investment from Carlyle is a strong signal."
+    signals = "- Raised $40M from Carlyle in December 2018 [source: https://a.com/c]"
+    issues = _gate(email, recent_signals=signals)
+    assert issues
+    assert any("Carlyle" in issue or "2018" in issue for issue in issues)
+
+
+def test_stale_expansion_places_still_flag_current_hook():
+    email = (
+        "As you expand into the UK, Senegal, and Côte d'Ivoire, "
+        "partner coverage gets harder to see."
+    )
+    signals = (
+        "- Planned expansion into the UK, Senegal, and Côte d'Ivoire "
+        "[as-of: early 2023] [source: https://a.com/e]"
+    )
+    issues = _gate(email, recent_signals=signals)
+    assert issues
+    assert any(
+        "2023" in issue or "expansion" in issue.lower() or "UK" in issue
+        for issue in issues
+    )
+
+
+def test_unrelated_recent_signal_does_not_hide_stale_carlyle_hook():
+    email = "Your recent $40M investment from Carlyle is a strong signal."
+    signals = """
+- Raised $40M from Carlyle in December 2018 [source: https://a.com/c]
+- Launched a new booking flow [date: 2026-09] [source: https://example.com/launch]
+"""
+    issues = _gate(email, recent_signals=signals)
+    assert issues
+    assert any("Carlyle" in issue or "2018" in issue for issue in issues)
+
+
+def test_carlyle_at_start_of_stale_signal_still_matches():
+    email = "Your recent $40M investment from Carlyle is a strong signal."
+    signals = "- Carlyle invested $40M in December 2018 [source: https://a.com/c]"
+    issues = _gate(email, recent_signals=signals)
+    assert issues
+    assert any("Carlyle" in issue or "2018" in issue for issue in issues)
+
+
+def test_event_stems_match_at_the_start_of_a_word():
+    assert looks_like_event_line("The company raised a funding round")
+    assert looks_like_event_line("They are hiring analysts")
+    assert not looks_like_event_line("Customer refund requests rose")
+    assert not looks_like_event_line("Reviews on third-party sites")
+
+
+def test_recency_notes_do_not_repeat_the_same_stale_signal():
+    email = "Your recent $40M investment from Carlyle is a strong signal."
+    signals = "- Raised $40M from Carlyle in December 2018 [source: https://a.com/c]"
+    notes = format_recency_notes(signals, TODAY)
+    issues = _gate(email, recent_signals=signals, extra_context=notes)
+    assert len(issues) == 1
+    assert any("Carlyle" in issue or "2018" in issue for issue in issues)
+
+
+ZENVORA_COMPANY = "Zenvora Logistics"
+ZENVORA_CONTACT = "Folake Adeniran"
+ZENVORA_SIGNALS = """
+- Zenvora Logistics launched a fulfilment hub in Accra [date: 2026-10-12] [source: https://news.example/zenvora-accra]
+- Zenvora Logistics announced a Jumia partnership for last-mile delivery [date: 2026-09-03] [source: https://news.example/zenvora-jumia]
+- Zenvora Logistics opened a Lagos sorting centre [date: 2026-08-18] [source: https://news.example/zenvora-lagos]
+- Zenvora Logistics raised a Series B in 2021 [source: https://news.example/zenvora-series-b]
+- Zenvora Logistics opened a Nairobi hub in 2022 [source: https://news.example/zenvora-nairobi]
+- Zenvora Logistics is hiring warehouse supervisors [source: https://jobs.example/zenvora-warehouse]
+- Zenvora Logistics offers open API access for merchants [source: https://docs.example/zenvora-api]
+"""
+ZENVORA_REPORT = """# Company intelligence report
+
+## Company Overview
+Zenvora Logistics is a West African fulfilment company based in Lagos.
+
+## Leadership
+Folake Adeniran was appointed Chief Operating Officer in May 2023 [source: https://news.example/zenvora-coo]
+
+## Service-Relevant Signals
+- Zenvora Logistics launched a fulfilment hub in Accra [date: 2026-10-12] [source: https://news.example/zenvora-accra]
+- Zenvora Logistics announced a Jumia partnership for last-mile delivery [date: 2026-09-03] [source: https://news.example/zenvora-jumia]
+- Zenvora Logistics opened a Lagos sorting centre [date: 2026-08-18] [source: https://news.example/zenvora-lagos]
+"""
+ZENVORA_B3 = (
+    "Hi Folake,\n\n"
+    "I noticed Zenvora is currently hiring warehouse supervisors, which suggests "
+    "fulfilment volumes are rising.\n\n"
+    "Would you be open to a 20-minute call?"
+)
+
+
+def _zenvora_gate(email: str, **kwargs):
+    payload = {
+        "recent_signals": ZENVORA_SIGNALS,
+        "report": ZENVORA_REPORT,
+        "today": TODAY,
+        "company_name": ZENVORA_COMPANY,
+        "contact_name": ZENVORA_CONTACT,
+        "sender_name": SENDER_NAME,
+        "sender_company": SENDER_COMPANY,
+    }
+    payload.update(kwargs)
+    return email_recency_issues(email, **payload)
+
+
+def test_undated_hiring_hook_with_role_terms_is_rejected():
+    issues = _zenvora_gate(ZENVORA_B3)
+    assert issues
+    assert any("warehouse supervisors" in issue.lower() or "hiring" in issue.lower() for issue in issues)
+
+
+ZENVORA_GOOD_WAREHOUSE_PROBE = (
+    "Hi Folake,\n\n"
+    "Congratulations on the same-day delivery launch in Accra in October. "
+    "Warehouse teams often feel that pressure first.\n\n"
+    "Would you be open to a 20-minute call?"
+)
+ZENVORA_GOOD_SUPERVISORS_PROBE = (
+    "Hi Folake,\n\n"
+    "Since the Jumia partnership went live in August, supervisors may be "
+    "juggling more shifts.\n\n"
+    "Would you be open to a 20-minute call?"
+)
+
+
+def test_good_warehouse_mention_does_not_match_undated_hiring_signal():
+    assert _zenvora_gate(ZENVORA_GOOD_WAREHOUSE_PROBE) == []
+
+
+def test_good_supervisors_mention_does_not_match_undated_hiring_signal():
+    assert _zenvora_gate(ZENVORA_GOOD_SUPERVISORS_PROBE) == []
+
+
+def test_good_zenvora_emails_using_recent_signals_are_not_rejected():
+    goods = [
+        (
+            "Hi Folake,\n\n"
+            "The Accra fulfilment hub launch in October looks like a useful moment "
+            "to compare notes on coverage.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        (
+            "Hi Folake,\n\n"
+            "The Jumia partnership announced in September is a strong operational hook.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        (
+            "Hi Folake,\n\n"
+            "Since the Lagos sorting centre opened in August, volumes may be spreading "
+            "across more sites.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        ZENVORA_GOOD_WAREHOUSE_PROBE,
+        ZENVORA_GOOD_SUPERVISORS_PROBE,
+        (
+            "Hi Folake,\n\n"
+            "The October Accra launch and the August Lagos sorting centre both look "
+            "like current operating hooks.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+    ]
+    for email in goods:
+        assert _zenvora_gate(email) == []
+
+
+def test_bad_zenvora_emails_still_return_issues():
+    bads = {
+        "series": (
+            "Hi Folake,\n\n"
+            "Your recent Series B gives Zenvora room to invest in coverage tooling.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        "nairobi": (
+            "Hi Folake,\n\n"
+            "As you expand the Nairobi hub, partner coverage is getting harder to see.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        "api": (
+            "Hi Folake,\n\n"
+            "I saw Zenvora just launched open API access for merchants.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        "appointment": (
+            "Hi Folake,\n\n"
+            "Congratulations on your recent appointment as Chief Operating Officer.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+        "series_with_recent": (
+            "Hi Folake,\n\n"
+            "The Accra launch is timely, and your recent Series B should help fund "
+            "the next stage.\n\n"
+            "Would you be open to a 20-minute call?"
+        ),
+    }
+    for email in bads.values():
+        assert _zenvora_gate(email)
