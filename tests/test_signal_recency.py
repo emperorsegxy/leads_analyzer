@@ -580,3 +580,61 @@ def test_bad_zenvora_emails_still_return_issues():
     }
     for email in bads.values():
         assert _zenvora_gate(email)
+
+
+KENYA_RECENT_AND_UNDATED_SIGNALS = """
+- Launched road freight in Kenya [date: 2026-10-05] [source: https://n.com/ke]
+- Launched a customer portal for local delivery teams [source: https://z.com/portal]
+"""
+
+
+def test_kenya_launch_email_does_not_match_undated_customer_portal():
+    email = (
+        "Your Kenya launch in October puts pressure on customer promises "
+        "when a delivery date slips."
+    )
+    assert email_recency_issues(
+        email,
+        recent_signals=KENYA_RECENT_AND_UNDATED_SIGNALS,
+        today=TODAY,
+    ) == []
+
+
+def test_kenya_launch_followup_does_not_match_undated_customer_portal():
+    email = (
+        "After your Kenya launch in October, local teams may be waiting on "
+        "Lagos for approvals"
+    )
+    assert email_recency_issues(
+        email,
+        recent_signals=KENYA_RECENT_AND_UNDATED_SIGNALS,
+        today=TODAY,
+    ) == []
+
+
+def test_undated_customer_portal_launch_is_still_rejected():
+    email = "You just launched a customer portal for local delivery teams"
+    issues = email_recency_issues(
+        email,
+        recent_signals=KENYA_RECENT_AND_UNDATED_SIGNALS,
+        today=TODAY,
+    )
+    assert issues
+    assert any(
+        "customer portal" in issue.lower() or "not confirmed recent" in issue
+        for issue in issues
+    )
+
+
+def test_undated_customer_support_hiring_is_still_rejected():
+    email = "You are currently hiring customer support managers"
+    issues = email_recency_issues(
+        email,
+        recent_signals="- Hiring customer support managers [source: https://z.com/jobs]",
+        today=TODAY,
+    )
+    assert issues
+    assert any(
+        "customer support" in issue.lower() or "not confirmed recent" in issue
+        for issue in issues
+    )
