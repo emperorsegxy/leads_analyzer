@@ -3,7 +3,7 @@ from crewai import Agent, Crew, Process, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
 
-from leads_analyzer.paths import output_dir
+from leads_analyzer.paths import crew_output_file
 
 
 class CriterionScore(BaseModel):
@@ -87,7 +87,7 @@ class QualificationCrew:
         return Task(
             config=self.tasks_config["qualification_score_task"],  # type: ignore[index]
             output_pydantic=LeadScore,
-            output_file=str(output_dir() / "qualification_report.md"),
+            output_file=crew_output_file("qualification_report.md"),
         )
 
     @crew

@@ -12,12 +12,20 @@ from leads_analyzer.crews.qualification_crew.qualification_crew import Qualifica
 from leads_analyzer.crews.researcher_crew.research_crew import ResearchCrew
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import ServiceMatchingCrew
 from leads_analyzer.env import load_env, missing_runtime_keys, sender_identity
-from leads_analyzer.paths import output_dir
+from leads_analyzer.evidence import (
+    report_for_downstream,
+    sanitize_pain_profile,
+    sanitize_recommendation_text,
+    sender_matches_company_person,
+    text_reuses_excluded_claim,
+)
+from leads_analyzer.paths import clear_run_outputs, ensure_project_cwd, output_dir
 from leads_analyzer.pipeline_logic import (
     MAX_EMAIL_ITERATIONS,
     email_passes,
     email_body_word_count,
     email_quality_key,
+    extract_research_corpus,
     extract_research_report,
     format_cost_summary,
     format_pain_lines,
@@ -25,7 +33,7 @@ from leads_analyzer.pipeline_logic import (
     qualification_total,
     research_inputs,
 )
-from leads_analyzer.research_quality import review_research
+from leads_analyzer.research_quality import contact_title_check_notes, review_research
 from leads_analyzer.signal_recency import (
     apply_email_recency_gate,
     email_recency_issues,
@@ -58,6 +66,8 @@ class LeadsFlowState(BaseModel):
     citation_notes: str = ""
     fact_conflicts: str = ""
     recency_notes: str = ""
+    contact_title_check: str = ""
+    reviewer_warnings: list[str] = Field(default_factory=list)
 
     # ── Qualification ─────────────────────────────────────────────────
     qualified: bool = False
@@ -142,6 +152,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     @start()
     def research_lead(self):
         load_env()
+        ensure_project_cwd()
+        clear_run_outputs()
         missing = missing_runtime_keys()
         if missing:
             raise RuntimeError(
@@ -183,6 +195,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         report = extract_research_report(result)
         if not report.strip():
             raise RuntimeError("Research crew did not return a research report.")
+        corpus = extract_research_corpus(result)
 
         signals = ""
         if result.pydantic is not None:
@@ -190,27 +203,32 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if not signals:
             signals = result.raw or ""
 
+        lead = {
+            "company_name": self.state.company_name,
+            "company_website": self.state.company_website,
+            "contact_name": self.state.contact_name,
+            "contact_title": self.state.contact_title,
+            "employee_count": self.state.employee_count,
+            "annual_revenue": self.state.annual_revenue,
+            "location": self.state.location,
+            "industry": self.state.industry,
+            "notes": self.state.notes,
+        }
         quality = review_research(
             report=report,
             recent_signals=signals,
-            lead={
-                "company_name": self.state.company_name,
-                "company_website": self.state.company_website,
-                "contact_name": self.state.contact_name,
-                "contact_title": self.state.contact_title,
-                "employee_count": self.state.employee_count,
-                "annual_revenue": self.state.annual_revenue,
-                "location": self.state.location,
-                "industry": self.state.industry,
-                "notes": self.state.notes,
-            },
+            lead=lead,
             today=self.state.today,
+            research_corpus=corpus,
         )
         self.state.research_report = quality.report
         self.state.recent_signals = quality.recent_signals
         self.state.citation_notes = quality.citation_notes
         self.state.fact_conflicts = quality.fact_conflicts
         self.state.recency_notes = quality.recency_notes
+        self.state.contact_title_check = contact_title_check_notes(
+            lead, quality.report, quality.recent_signals
+        )
         self.state.today = quality.today or self.state.today
         report_path = output_dir() / "research_report.md"
         report_path.write_text(quality.report, encoding="utf-8")
@@ -224,6 +242,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     def qualify_lead(self):
         print(f"\n[2/7] Qualifying {self.state.company_name} (threshold: {self.state.threshold})...")
         inputs = research_inputs(self.state)
+        inputs["research_report"] = report_for_downstream(self.state.research_report)
         result = QualificationCrew().crew().kickoff(inputs=inputs)
         self._add_usage(result.token_usage)
         score = result.pydantic
@@ -248,11 +267,17 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         print(f"\n[3/7] Analyzing pain points for {self.state.company_name}...")
         inputs = research_inputs(self.state)
+        inputs["research_report"] = report_for_downstream(self.state.research_report)
         result = PainPointsCrew().crew().kickoff(inputs=inputs)
         self._add_usage(result.token_usage)
         profile = result.pydantic
         if profile is None:
             raise RuntimeError("Pain points crew did not return a structured BuyerPainProfile.")
+        profile = sanitize_pain_profile(
+            profile,
+            self.state.research_report,
+            self.state.recent_signals,
+        )
 
         self.state.buyer_context = profile.buyer_context
         self.state.primary_trigger = profile.primary_trigger
@@ -273,6 +298,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         print("\n[4/7] Rating and prioritising pain points...")
         inputs = research_inputs(self.state)
+        inputs["research_report"] = report_for_downstream(self.state.research_report)
         inputs.update({
             "buyer_context": self.state.buyer_context,
             "primary_trigger": self.state.primary_trigger,
@@ -306,6 +332,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         print("\n[5/7] Matching services to lead pain...")
         inputs = research_inputs(self.state)
+        inputs["research_report"] = report_for_downstream(self.state.research_report)
         inputs.update({
             "primary_trigger": self.state.primary_trigger,
             "operational_pain_points": self.state.operational_pain_points,
@@ -320,6 +347,22 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         recommendation = result.pydantic
         if recommendation is None:
             raise RuntimeError("Service matching crew did not return a structured ServiceRecommendation.")
+
+        report = self.state.research_report
+        recommendation.lead_with_pitch = sanitize_recommendation_text(
+            recommendation.lead_with_pitch, report
+        )
+        recommendation.recommendation_reasoning = sanitize_recommendation_text(
+            recommendation.recommendation_reasoning, report
+        )
+        if text_reuses_excluded_claim(recommendation.headline_service.rationale, report):
+            recommendation.headline_service.rationale = sanitize_recommendation_text(
+                recommendation.headline_service.rationale, report
+            )
+        if text_reuses_excluded_claim(recommendation.headline_service.pain_addressed, report):
+            recommendation.headline_service.pain_addressed = sanitize_recommendation_text(
+                recommendation.headline_service.pain_addressed, report
+            )
 
         self.state.headline_service = recommendation.headline_service.service_name
         self.state.lead_with_pitch = recommendation.lead_with_pitch
@@ -347,9 +390,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "contact_title": self.state.contact_title,
             "industry": self.state.industry,
             "recent_signals": self.state.recent_signals,
-            "research_report": self.state.research_report,
+            "research_report": report_for_downstream(self.state.research_report),
             "citation_notes": self.state.citation_notes,
             "fact_conflicts": self.state.fact_conflicts,
+            "contact_title_check": self.state.contact_title_check,
             "today": self.state.today,
             "recency_notes": self.state.recency_notes,
             "buyer_context": self.state.buyer_context,
@@ -381,12 +425,16 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "email_body": email.body,
             "word_count": email.word_count,
             "iteration": iteration,
-            "research_report": self.state.research_report,
+            "research_report": report_for_downstream(self.state.research_report),
             "recent_signals": self.state.recent_signals,
             "citation_notes": self.state.citation_notes,
             "fact_conflicts": self.state.fact_conflicts,
+            "contact_title_check": self.state.contact_title_check,
             "today": self.state.today,
             "recency_notes": self.state.recency_notes,
+            "sender_name": self.state.sender_name,
+            "sender_title": self.state.sender_title,
+            "sender_company": self.state.sender_company,
             "buyer_context": self.state.buyer_context,
             "primary_trigger": self.state.primary_trigger,
             "lead_pain": self.state.lead_pain,
@@ -416,6 +464,19 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             return
 
         print("\n[6-7/7] Drafting and validating outreach email...")
+
+        self.state.contact_title_check = contact_title_check_notes(
+            {
+                "company_name": self.state.company_name,
+                "contact_name": self.state.contact_name,
+                "contact_title": self.state.contact_title,
+            },
+            self.state.research_report,
+            self.state.recent_signals,
+        )
+        if "disagrees with the lead input" in self.state.contact_title_check:
+            print("      Contact title check:")
+            print(f"      {self.state.contact_title_check}")
 
         iteration = 1
         rewrite_feedback = ""
@@ -479,6 +540,31 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 validation = apply_email_recency_gate(validation, recency_issues)
                 print("         Recency check failed: old or undated news presented as current.")
 
+            title_notes = contact_title_check_notes(
+                {
+                    "company_name": self.state.company_name,
+                    "contact_name": self.state.contact_name,
+                    "contact_title": self.state.contact_title,
+                },
+                self.state.research_report,
+                self.state.recent_signals,
+            )
+            self.state.contact_title_check = title_notes
+            warnings: list[str] = []
+            if "disagrees with the lead input" in title_notes:
+                warnings.append(title_notes)
+            overlap = sender_matches_company_person(
+                self.state.sender_name,
+                self.state.research_report,
+            )
+            if overlap:
+                warnings.append(
+                    "Reviewer warning: the configured sender name matches "
+                    f"{overlap} at the lead company. Confirm the sign-off is "
+                    "the intended sender before sending."
+                )
+            self.state.reviewer_warnings = warnings
+
             passed = email_passes(validation)
             quality = email_quality_key(validation, passed=passed)
             snapshot = {
@@ -491,7 +577,14 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 best_key = quality
                 best_snapshot = snapshot
 
-            validation_text = _format_validation_markdown(iteration, email, validation, passed)
+            validation_text = _format_validation_markdown(
+                iteration,
+                email,
+                validation,
+                passed,
+                warnings=self.state.reviewer_warnings,
+                contact_title_check=self.state.contact_title_check,
+            )
             (out / f"email_validation_iter_{iteration}.md").write_text(validation_text, encoding="utf-8")
 
             if passed:
@@ -527,6 +620,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                     best_email,
                     best_validation,
                     best_snapshot["passed"],
+                    warnings=self.state.reviewer_warnings,
+                    contact_title_check=self.state.contact_title_check,
                 ),
                 encoding="utf-8",
             )
@@ -620,7 +715,14 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         print("  Saved: output/lead_summary.md\n")
 
 
-def _format_validation_markdown(iteration, email, validation, passed: bool) -> str:
+def _format_validation_markdown(
+    iteration,
+    email,
+    validation,
+    passed: bool,
+    warnings: list[str] | None = None,
+    contact_title_check: str = "",
+) -> str:
     lines = [
         f"# Email validation — iteration {iteration}",
         "",
@@ -653,6 +755,11 @@ def _format_validation_markdown(iteration, email, validation, passed: bool) -> s
     if validation.blocking_issues:
         lines.extend(["", "## Blocking issues"])
         lines.extend(f"- {issue}" for issue in validation.blocking_issues)
+    if contact_title_check:
+        lines.extend(["", "## Contact title check", contact_title_check])
+    if warnings:
+        lines.extend(["", "## Reviewer warnings"])
+        lines.extend(f"- {warning}" for warning in warnings)
     return "\n".join(lines) + "\n"
 
 

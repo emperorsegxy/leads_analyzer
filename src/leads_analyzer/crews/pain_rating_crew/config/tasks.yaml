@@ -20,6 +20,9 @@ pain_severity_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    Do not raise a score from a claim tagged [not this company]. Treat
+    an inferred pain as inferred, even if an earlier stage labelled it
+    observed.
     Do not raise severity or urgency from an [unverified] claim or from
     a disputed headcount figure.
 
@@ -83,6 +86,9 @@ service_opportunity_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    Do not raise a score from a claim tagged [not this company]. Treat
+    an inferred pain as inferred, even if an earlier stage labelled it
+    observed.
 
     PAIN POINTS TO RATE
     Operational: {operational_pain_points}
@@ -146,6 +152,9 @@ pain_priority_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    Do not raise a score from a claim tagged [not this company]. Treat
+    an inferred pain as inferred, even if an earlier stage labelled it
+    observed.
     Do not justify the lead pain with an unverified claim or a disputed
     lead-input figure.
 

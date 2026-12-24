@@ -142,13 +142,36 @@ TITLE_PHRASE_RE = re.compile(
     r"CEO|"
     r"CFO|COO|CTO|CMO|"
     r"Co-?Founder|Founder|"
-    r"Managing\s+Director|"
+    r"Managing\s+Director(?:\s*/\s*CEO)?|"
     r"President|"
     r"Chair(?:man|woman|person)?|"
-    r"Country\s+Manager"
+    r"Country\s+Manager|"
+    r"Head(?:\s*,\s*|\s+of\s+)[A-Z][\w\s,&/-]{1,50}|"
+    r"Team\s+Lead(?:\s*,\s*|\s+of\s+)?[\w\s,&/-]{0,40}|"
+    r"General\s+Manager"
     r")\b",
     re.IGNORECASE,
 )
+MARKDOWN_TEAM_RE = re.compile(
+    r"\*\*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\*\*\s*"
+    r"([A-Z][^\n*]{2,80})"
+)
+YEAR_FOUNDED_RE = re.compile(
+    r"(?:\*\*)?(?:year\s+founded|founded(?:\s+in)?|established(?:\s+in)?)"
+    r"(?:\*\*)?[:\s*]+(\d{4})",
+    re.IGNORECASE,
+)
+RENDERED_CONFLICT_RE = re.compile(
+    r"lead input `([^`]+)` vs research `([^`]+)`",
+    re.IGNORECASE,
+)
+WEBSITE_LABEL_RE = re.compile(
+    r"(?:\*\*)?(?:website|company website|official site|url)(?:\*\*)?\s*:\s*"
+    r"(\S+)",
+    re.IGNORECASE,
+)
+SOURCES_HEADING_RE = re.compile(r"^#{1,6}\s+.*\bsources\b", re.IGNORECASE)
+LEADERSHIP_HEADING_RE = re.compile(r"^#{1,6}\s+.*leadership", re.IGNORECASE)
 CEO_FAMILY = {"ceo", "group ceo"}
 LOCATION_LABEL_RE = re.compile(
     r"(?:\*\*)?\s*"
@@ -213,9 +236,11 @@ def _as_mapping(lead: Any) -> dict[str, str]:
     data["company_website"] = str(
         getattr(lead, "company_website", "") or getattr(lead, "website", "") or ""
     )
+    data["website"] = data["company_website"]
     data["contact_name"] = str(getattr(lead, "contact_name", "") or "")
     data["contact_title"] = str(getattr(lead, "contact_title", "") or "")
     data["notes"] = str(getattr(lead, "notes", "") or "")
+    data["founding_year"] = str(getattr(lead, "founding_year", "") or "")
     return data
 
 
@@ -273,6 +298,26 @@ def line_has_source(line: str) -> bool:
     if NAMED_SOURCE_RE.search(line):
         return True
     return False
+
+
+def line_has_url(line: str) -> bool:
+    return bool(extract_urls(line or ""))
+
+
+def strip_false_unverified_labels(report: str) -> str:
+    """A sourced claim is not unverified. Drop the contradictory tag."""
+    out: list[str] = []
+    in_quality = False
+    for line in (report or "").splitlines():
+        if line.strip() == QUALITY_HEADING:
+            in_quality = True
+        if in_quality or not line_is_unverified(line) or not line_has_source(line):
+            out.append(line)
+            continue
+        cleaned = UNVERIFIED_TAG_RE.sub("", line)
+        cleaned = re.sub(r"\s{2,}", " ", cleaned).rstrip()
+        out.append(cleaned)
+    return "\n".join(out).rstrip() + ("\n" if report else "")
 
 
 def line_is_unverified(line: str) -> bool:
@@ -590,6 +635,14 @@ def sourced_employee_claims(report: str) -> list[tuple[str, tuple[int, int]]]:
                     label = f"{figure} (per {sources[0]})" if sources else figure
                     claims.append((label, span))
             continue
+        rendered = RENDERED_CONFLICT_RE.search(line)
+        if rendered and re.search(r"employee count", line, re.IGNORECASE):
+            span = parse_employee_span(rendered.group(2)) or parse_employee_span(
+                rendered.group(2) + " employees"
+            )
+            if span:
+                claims.append((rendered.group(2), span))
+            continue
         if not HEADCOUNT_WORD_RE.search(line) or LEAD_ECHO_RE.search(line):
             continue
         if not line_has_source(line) or line_is_unverified(line):
@@ -640,12 +693,27 @@ def extract_research_location_text(report: str) -> str:
     return ""
 
 
+INDUSTRY_LABEL_RE = re.compile(
+    r"(?:\*\*)?(?:primary industry|industry classification|industries served|industry)"
+    r"(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+)",
+    re.IGNORECASE,
+)
+
+
 def extract_research_industry_text(report: str) -> str:
-    industries = _section_text(report, ("industries served", "industry"))
+    industries = _section_text(report, ("industries served",))
     if industries.strip():
         return industries.strip()
     overview = _section_text(report, ("company overview", "overview"))
-    return overview.strip()
+    haystack = overview or report or ""
+    for raw_line in haystack.splitlines():
+        match = INDUSTRY_LABEL_RE.search(raw_line)
+        if not match:
+            continue
+        value = _clean_location_value(match.group(1))
+        if value:
+            return value
+    return ""
 
 
 def normalize_title(title: str) -> str:
@@ -738,6 +806,16 @@ def extract_person_title_pairs(
         line = raw_line.strip()
         if not line or HEADING_RE.match(line):
             continue
+        team = MARKDOWN_TEAM_RE.search(line)
+        if team:
+            person = team.group(1).strip()
+            title = team.group(2).strip(" -–—:|*")
+            if _looks_like_person_name(person, company_name) and title:
+                key = (_normalize_text(person), title_core(title) or _normalize_text(title))
+                if key not in seen:
+                    seen.add(key)
+                    pairs.append((person, title, line))
+                continue
         titles = list(TITLE_PHRASE_RE.finditer(line))
         masked = _mask_title_phrases(line)
         names = []
@@ -874,6 +952,15 @@ def detect_lead_research_conflicts(
 
     lead_location = data.get("location", "").strip()
     research_location = extract_research_location_text(report)
+    rendered_location = ""
+    for line in (report or "").splitlines():
+        if re.search(r"\blocation\b", line, re.IGNORECASE):
+            rendered = RENDERED_CONFLICT_RE.search(line)
+            if rendered:
+                rendered_location = rendered.group(2)
+                break
+    if rendered_location:
+        research_location = rendered_location
     if lead_location and research_location and texts_conflict(lead_location, research_location):
         conflicts.append(
             FactConflict(
@@ -897,7 +984,276 @@ def detect_lead_research_conflicts(
         )
 
     conflicts.extend(detect_contact_role_conflicts(lead, report, recent_signals))
+    conflicts.extend(detect_founding_year_conflicts(lead, report))
+    conflicts.extend(detect_website_conflicts(lead, report))
     return conflicts
+
+
+def _lead_founding_year(data: dict[str, str]) -> str:
+    explicit = (data.get("founding_year") or "").strip()
+    if re.fullmatch(r"\d{4}", explicit):
+        return explicit
+    notes = data.get("notes") or ""
+    match = YEAR_FOUNDED_RE.search(notes)
+    if match:
+        return match.group(1)
+    match = re.search(r"\b(19|20)\d{2}\b", notes)
+    if match and re.search(r"found", notes, re.IGNORECASE):
+        return match.group(0)
+    return ""
+
+
+def extract_research_founding_year(report: str) -> str:
+    body = _strip_quality_block(report)
+    match = YEAR_FOUNDED_RE.search(body)
+    return match.group(1) if match else ""
+
+
+def detect_founding_year_conflicts(lead: Any, report: str) -> list[FactConflict]:
+    data = _as_mapping(lead)
+    lead_year = _lead_founding_year(data)
+    research_year = extract_research_founding_year(report)
+    if lead_year and research_year and lead_year != research_year:
+        return [
+            FactConflict(
+                field="founding_year",
+                label="Year founded",
+                lead_value=lead_year,
+                research_value=research_year,
+            )
+        ]
+    return []
+
+
+def _website_host(value: str) -> str:
+    from leads_analyzer.company_identity import website_host
+
+    return website_host(value)
+
+
+def extract_research_website(report: str) -> str:
+    body = _strip_quality_block(report)
+    match = WEBSITE_LABEL_RE.search(body)
+    if match:
+        return match.group(1).strip(" .,;)]>")
+    urls = extract_urls(body)
+    return urls[0] if urls else ""
+
+
+def detect_website_conflicts(lead: Any, report: str) -> list[FactConflict]:
+    data = _as_mapping(lead)
+    lead_site = (data.get("company_website") or data.get("website") or "").strip()
+    lead_host = _website_host(lead_site)
+    if not lead_host:
+        return []
+    research_site = extract_research_website(report)
+    research_host = _website_host(research_site)
+    body_hosts = {_website_host(url) for url in extract_urls(_strip_quality_block(report))}
+    body_hosts.discard("")
+    if lead_host in body_hosts or (research_host and research_host == lead_host):
+        return []
+    labelled = WEBSITE_LABEL_RE.search(_strip_quality_block(report) or "")
+    if labelled and research_host and research_host != lead_host:
+        return [
+            FactConflict(
+                field="website",
+                label="Website",
+                lead_value=lead_site,
+                research_value=research_site,
+            )
+        ]
+    return []
+
+
+def extract_leadership_roster(
+    text: str,
+    company_name: str = "",
+) -> list[tuple[str, str, str]]:
+    return extract_person_title_pairs(text, company_name)
+
+
+def preserve_leadership_section(
+    report: str,
+    corpus: str = "",
+    company_name: str = "",
+) -> str:
+    """Keep scraped leadership names and titles in the compiled report."""
+    body = report or ""
+    roster = extract_leadership_roster(f"{body}\n{corpus or ''}", company_name)
+    if not roster:
+        return body
+    existing = {(_normalize_text(person), title_core(title) or _normalize_text(title)) for person, title, _ in extract_leadership_roster(body, company_name)}
+    missing = [
+        (person, title, line)
+        for person, title, line in roster
+        if (_normalize_text(person), title_core(title) or _normalize_text(title)) not in existing
+        or person.lower() not in body.lower()
+    ]
+    has_heading = any(LEADERSHIP_HEADING_RE.match(line) for line in body.splitlines())
+    if has_heading and not missing:
+        return body
+    lines = [
+        "",
+        "## Leadership",
+        "Names and titles below are copied from researched or scraped leadership sources.",
+    ]
+    seen: set[tuple[str, str]] = set()
+    for person, title, line in roster:
+        key = (_normalize_text(person), _normalize_text(title))
+        if key in seen:
+            continue
+        seen.add(key)
+        source = ""
+        urls = extract_urls(line)
+        if urls:
+            source = f" [source: {urls[0]}]"
+        elif line_has_source(line):
+            labels = extract_source_labels(line)
+            if labels:
+                source = f" [source: {labels[0]}]"
+        lines.append(f"- {person}, {title}{source}")
+    section = "\n".join(lines) + "\n"
+    if has_heading:
+        # Append any missing people under the existing heading.
+        out: list[str] = []
+        inserted = False
+        in_leadership = False
+        for line in body.splitlines():
+            if LEADERSHIP_HEADING_RE.match(line):
+                in_leadership = True
+                out.append(line)
+                continue
+            if in_leadership and HEADING_RE.match(line) and not inserted:
+                for person, title, src_line in missing:
+                    urls = extract_urls(src_line)
+                    source = f" [source: {urls[0]}]" if urls else ""
+                    out.append(f"- {person}, {title}{source}")
+                inserted = True
+                in_leadership = False
+            out.append(line)
+        if in_leadership and not inserted:
+            for person, title, src_line in missing:
+                urls = extract_urls(src_line)
+                source = f" [source: {urls[0]}]" if urls else ""
+                out.append(f"- {person}, {title}{source}")
+        return "\n".join(out).rstrip() + "\n"
+    # Insert before Sources or at the end of the body.
+    out = []
+    inserted = False
+    for line in body.splitlines():
+        if not inserted and SOURCES_HEADING_RE.match(line):
+            out.extend(section.strip("\n").splitlines())
+            out.append("")
+            inserted = True
+        out.append(line)
+    if not inserted:
+        out.extend(section.strip("\n").splitlines())
+    return "\n".join(out).rstrip() + "\n"
+
+
+def rewrite_sources_section(report: str) -> str:
+    """Keep cited URLs in Sources and drop uncited leftovers."""
+    body = report or ""
+    cited_urls = extract_urls(_strip_quality_block(body))
+    cited_labels = extract_source_labels(_strip_quality_block(body))
+    lines = body.splitlines()
+    out: list[str] = []
+    in_sources = False
+    replaced = False
+    for line in lines:
+        if HEADING_RE.match(line) and SOURCES_HEADING_RE.match(line):
+            in_sources = True
+            replaced = True
+            out.append(line)
+            urls = []
+            for url in cited_urls:
+                if url not in urls:
+                    urls.append(url)
+            named = [
+                label
+                for label in cited_labels
+                if label not in urls and not label.startswith("http")
+            ]
+            if not urls and not named:
+                out.append("- none recorded")
+            for url in urls:
+                out.append(f"- {url}")
+            for label in named:
+                out.append(f"- {label} [missing URL]")
+            continue
+        if in_sources:
+            if HEADING_RE.match(line):
+                in_sources = False
+                out.append(line)
+            continue
+        out.append(line)
+    if not replaced:
+        out.append("")
+        out.append("## Sources")
+        urls = []
+        for url in cited_urls:
+            if url not in urls:
+                urls.append(url)
+        if urls:
+            out.extend(f"- {url}" for url in urls)
+        else:
+            named = [label for label in cited_labels if not str(label).startswith("http")]
+            if named:
+                out.extend(f"- {label} [missing URL]" for label in named)
+            else:
+                out.append("- none recorded")
+    return "\n".join(out).rstrip() + ("\n" if report else "")
+
+
+def inject_conflict_section(report: str, conflicts: list[FactConflict]) -> str:
+    """Write deterministic lead-vs-research conflicts into the report body."""
+    rendered = [conflict.render() for conflict in conflicts] or ["- none detected"]
+    section_lines = ["## Lead vs Research Conflicts", *rendered, ""]
+    lines = (report or "").splitlines()
+    out: list[str] = []
+    in_section = False
+    replaced = False
+    for line in lines:
+        if HEADING_RE.match(line) and "lead vs research conflict" in line.lower():
+            in_section = True
+            replaced = True
+            out.extend(section_lines)
+            continue
+        if in_section:
+            if HEADING_RE.match(line):
+                in_section = False
+                out.append(line)
+            continue
+        out.append(line)
+    if not replaced:
+        inserted = False
+        rebuilt: list[str] = []
+        for line in out:
+            if not inserted and SOURCES_HEADING_RE.match(line):
+                rebuilt.extend(section_lines)
+                inserted = True
+            rebuilt.append(line)
+        if not inserted:
+            rebuilt.extend(["", *section_lines])
+        out = rebuilt
+    return "\n".join(out).rstrip() + ("\n" if report else "")
+
+
+def contact_title_check_notes(lead: Any, report: str, recent_signals: str = "") -> str:
+    conflicts = detect_contact_role_conflicts(lead, report, recent_signals)
+    data = _as_mapping(lead)
+    contact = f"{data.get('contact_name', '')}, {data.get('contact_title', '')}".strip(", ")
+    if not conflicts:
+        return (
+            f"Contact title check: lead input `{contact}` was not contradicted "
+            "by researched leadership titles."
+        )
+    lines = [
+        "Contact title check: researched leadership disagrees with the lead input. "
+        "Do not silently assume the lead title is current."
+    ]
+    lines.extend(conflict.render() for conflict in conflicts)
+    return "\n".join(lines)
 
 
 def detect_contradictions(report: str, recent_signals: str = "") -> list[str]:
@@ -920,6 +1276,8 @@ def detect_contradictions(report: str, recent_signals: str = "") -> list[str]:
 def collect_unverified_claims(report: str) -> list[str]:
     claims: list[str] = []
     for line in (report or "").splitlines():
+        if RENDERED_CONFLICT_RE.search(line):
+            continue
         if line_is_unverified(line) and _looks_like_claim(line):
             claims.append(re.sub(r"^[-*]\s+", "", line).strip())
     return claims
@@ -976,8 +1334,10 @@ def _quality_block(result: ResearchQualityResult) -> str:
             "",
             "These checks are applied after the researchers compile the report.",
             "Sourced claims keep their URL or named source. Unsourced key claims",
-            "are marked [unverified]. Inferences are labelled. Conflicts between",
-            "the lead input and the research stay visible.",
+            "are marked [unverified]. A claim that already has a source is not",
+            "left tagged [unverified]. Inferences are labelled. Conflicts between",
+            "the lead input and the research stay visible. Named sources without",
+            "a URL are flagged [missing URL].",
             "",
             "### Sources",
             *source_lines,
@@ -1251,18 +1611,26 @@ def review_research(
     lead: Any = None,
     recent_signals: str = "",
     today: str | date | None = None,
+    research_corpus: str = "",
 ) -> ResearchQualityResult:
     """Annotate a research report so later stages can see source quality."""
     as_of = _as_of_date(today)
     previous_rejections = _identity_rejections_from_quality_block(report)
+    company_name = ""
+    if lead is not None:
+        company_name = _as_mapping(lead).get("company_name", "")
     cleaned = normalize_report_markup(_strip_quality_block(report))
+    cleaned = preserve_leadership_section(cleaned, research_corpus, company_name)
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)
+    cleaned = strip_false_unverified_labels(cleaned)
     marked, _ = mark_unsourced_claims(cleaned)
     labelled, inferences = label_inferences(marked)
     labelled, identity_rejections = mark_off_company_claims(labelled, lead)
+    labelled = strip_false_unverified_labels(labelled)
     labelled = annotate_service_relevant_signals(labelled, as_of)
     labelled = annotate_dated_event_lines(labelled, as_of)
+    labelled = rewrite_sources_section(labelled)
     sources = extract_source_labels(labelled)
     unverified = collect_unverified_claims(labelled)
     _kept_signals, signal_rejections = filter_recent_signals_for_company(
@@ -1274,6 +1642,7 @@ def review_research(
             identity_rejections.append(item)
     annotated_signals = annotate_recent_signals(recent_signals, labelled, as_of, lead)
     conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
+    labelled = inject_conflict_section(labelled, conflicts)
     contradictions = detect_contradictions(labelled, annotated_signals)
     recency_notes = format_recency_notes(
         annotated_signals, as_of, labelled, lead=lead

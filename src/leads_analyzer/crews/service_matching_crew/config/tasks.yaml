@@ -21,6 +21,8 @@ catalogue_mapping_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    Do not reuse a claim tagged [not this company] or listed as excluded
+    by identity checks. Those claims are not evidence about this company.
 
     OUR SERVICE CATALOGUE
     {service_catalogue}
@@ -77,6 +79,8 @@ fit_scoring_task:
     {fact_conflicts}
     If employee count or revenue is disputed, do not score fit as if one
     figure were confirmed.
+    Do not reuse a claim tagged [not this company] or listed as excluded
+    by identity checks. Those claims are not evidence about this company.
 
     SCORING DIMENSIONS (each 1–10):
     fit_score — how well does this service match the company's profile,
@@ -131,6 +135,8 @@ service_recommendation_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    Do not reuse a claim tagged [not this company] or listed as excluded
+    by identity checks. Those claims are not evidence about this company.
 
     Your job:
     1. Pick the single headline service — the one to lead with in the

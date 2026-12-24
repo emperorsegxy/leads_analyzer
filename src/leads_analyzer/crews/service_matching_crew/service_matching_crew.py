@@ -3,7 +3,7 @@ from crewai import Agent, Crew, Process, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
 
-from leads_analyzer.paths import output_dir
+from leads_analyzer.paths import crew_output_file
 
 
 class ServiceMatch(BaseModel):
@@ -73,7 +73,7 @@ class ServiceMatchingCrew:
         return Task(
             config=self.tasks_config["service_recommendation_task"],  # type: ignore[index]
             output_pydantic=ServiceRecommendation,
-            output_file=str(output_dir() / "service_recommendation.md"),
+            output_file=crew_output_file("service_recommendation.md"),
         )
 
     @crew

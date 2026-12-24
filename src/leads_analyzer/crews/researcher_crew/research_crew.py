@@ -2,10 +2,11 @@ from pydantic import BaseModel
 from crewai import Agent, Crew, Process, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
-from crewai_tools import SerperDevTool, ScrapeWebsiteTool
+from crewai_tools import ScrapeWebsiteTool
 
-from leads_analyzer.paths import output_dir
+from leads_analyzer.paths import crew_output_file
 from leads_analyzer.research_quality import research_report_citation_guardrail
+from leads_analyzer.search_tool import GuardedSerperTool
 
 
 class RecentSignals(BaseModel):
@@ -26,7 +27,7 @@ class ResearchCrew:
     def lead_researcher(self) -> Agent:
         return Agent(
             config=self.agents_config["lead_researcher"],  # type: ignore[index]
-            tools=[SerperDevTool(), ScrapeWebsiteTool()],
+            tools=[GuardedSerperTool(), ScrapeWebsiteTool()],
             verbose=True,
             inject_date=True,
         )
@@ -35,7 +36,7 @@ class ResearchCrew:
     def financial_analyst(self) -> Agent:
         return Agent(
             config=self.agents_config["financial_analyst"],  # type: ignore[index]
-            tools=[SerperDevTool(), ScrapeWebsiteTool()],
+            tools=[GuardedSerperTool(), ScrapeWebsiteTool()],
             verbose=True,
             inject_date=True,
         )
@@ -44,7 +45,7 @@ class ResearchCrew:
     def services_analyst(self) -> Agent:
         return Agent(
             config=self.agents_config["services_analyst"],  # type: ignore[index]
-            tools=[SerperDevTool(), ScrapeWebsiteTool()],
+            tools=[GuardedSerperTool(), ScrapeWebsiteTool()],
             verbose=True,
             inject_date=True,
         )
@@ -71,7 +72,7 @@ class ResearchCrew:
     def research_report_task(self) -> Task:
         return Task(
             config=self.tasks_config["research_report_task"],  # type: ignore[index]
-            output_file=str(output_dir() / "research_report.md"),
+            output_file=crew_output_file("research_report.md"),
             guardrail=research_report_citation_guardrail,
         )
 
@@ -80,7 +81,7 @@ class ResearchCrew:
         return Task(
             config=self.tasks_config["recent_signals_task"],  # type: ignore[index]
             output_pydantic=RecentSignals,
-            output_file=str(output_dir() / "recent_signals.md"),
+            output_file=crew_output_file("recent_signals.md"),
         )
 
     @crew

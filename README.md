@@ -4,12 +4,12 @@ CrewAI flow that researches a company, qualifies the lead, analyses buyer pain, 
 
 ## Pipeline
 
-1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals. Agents are given today's date. Each recent trigger and other time-sensitive claim needs a date or as-of period and a source link. Key claims keep a URL or named source; unsourced claims are marked unverified; undated signals are treated as not confirmed recent; lead-input conflicts, including a contact title that disagrees with sourced leadership research, and contradictory signals are flagged before later stages run. The lead contact is not overwritten. Sources and signals must be about the lead company: look-alikes that share a ticker, acronym, or similar name, and sector news standing in for company news, do not count as company facts or recent signals. Missing company facts, including revenue with no company-specific financial evidence, are recorded as not found rather than estimated from generic data. Conflicts keep both values and are not settled with a guessed middle figure. Inferences, the compile date, and background facts such as year founded are not classified as recent signals.
+1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals. Agents are given today's date. Each recent trigger and other time-sensitive claim needs a date or as-of period and a source link. Key claims keep a URL; named sources without a URL are flagged; unsourced claims are marked unverified; a sourced claim is not left tagged unverified. Scraped leadership names and titles are kept in the compiled report. Undated signals are treated as not confirmed recent. Lead-input conflicts — including founding year, website, employee count, location, and a contact title that disagrees with sourced leadership research — are detected in code and flagged before later stages run. The lead contact is not overwritten. Sources and signals must be about the lead company: look-alikes that share a ticker, acronym, or similar name, and sector news standing in for company news, do not count as company facts or recent signals, and later stages cannot reuse claims tagged `[not this company]`. Missing company facts, including revenue with no company-specific financial evidence, are recorded as not found rather than estimated from generic data. Conflicts keep both values and are not settled with a guessed middle figure. Inferences, the compile date, and background facts such as year founded are not classified as recent signals.
 2. Qualify the lead against a 60-point default threshold. Scoring treats startups, small companies, SMEs, and mid-sized companies with a commercial motion and growth potential as in profile, matching the 3GS catalogue. Small scale or undisclosed funding alone is not a reason to fail. Companies with no commercial motion, or that clearly cannot use any 3GS service, can still fail. The flow recomputes the total from the five criterion scores.
-3. Analyse operational and strategic pain points, using the full research report and the catalogue.
+3. Analyse operational and strategic pain points from the checked research report and the catalogue. Pain analysis does not run independent web searches. A pain is observed only when a sourced research line with a supporting URL backs it; inferences are never labelled observed.
 4. Rate and prioritise pains against the catalogue.
 5. Match a headline service.
-6. Draft and validate an outreach email (up to 10 attempts), keeping the strongest draft. The validator rejects emails that present old or undated news as current, judged against today's date and dated facts in the recent signals, the full research report, and the other dated context the email stage receives.
+6. Draft and validate an outreach email (up to 10 attempts), keeping the strongest draft. Before drafting and during validation, the lead contact title is checked against researched leadership. Validation records a non-blocking reviewer warning when the configured sender name matches a person at the lead company. The validator rejects emails that present old or undated news as current, judged against today's date and dated facts in the recent signals, the full research report, and the other dated context the email stage receives. The email pass rule is unchanged.
 
 ## Installation
 
@@ -56,7 +56,7 @@ Or pass a JSON lead:
 uv run run_with_trigger '{"company_name": "Acme", "company_website": "https://example.com", "contact_name": "Ada", "contact_title": "CEO", "industry": "Fintech", "employee_count": "50-100", "annual_revenue": "$5M-$10M", "location": "Lagos", "funding_stage": "Series A", "notes": ""}'
 ```
 
-Outputs are written to `output/` at the repo root, including the research report, lead summary, outreach draft, and per-iteration validation notes.
+Outputs are written to `output/` at the repo root, including the research report, lead summary, outreach draft, and per-iteration validation notes. Each run clears the previous run's files first, including a leftover `disqualified.md`. Crew task files use a relative `output/` path so they do not create nested copies of an absolute filesystem path.
 
 ## Tests
 
@@ -64,7 +64,7 @@ Outputs are written to `output/` at the repo root, including the research report
 uv run pytest
 ```
 
-Tests cover scoring gates, catalogue formatting, pain extraction, draft selection, cost estimates, research citation, conflict, and recency checks, and imports without API keys. They do not call live LLM, search, or Pinecone APIs.
+Tests cover scoring gates, catalogue formatting, pain extraction, draft selection, cost estimates, research citation, conflict, recency, evidence labels, leadership preservation, source URLs, output-path hygiene, and guarded search queries, plus imports without API keys. They do not call live LLM, search, or Pinecone APIs.
 
 ## Configuration
 

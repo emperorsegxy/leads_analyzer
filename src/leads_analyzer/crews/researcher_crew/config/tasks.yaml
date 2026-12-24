@@ -10,12 +10,16 @@ company_profile_task:
     - Primary industry and any secondary industries they serve
     - Company size (employee count range) and growth stage (startup /
       scale-up / enterprise)
+    - Leadership roster: every named executive or team member and their
+      current title from the company team, about, or leadership page
     - A 2-3 sentence summary of what the company does and who it serves
 
     Use the company website ({company_website}) as your primary source,
     supplemented by LinkedIn, Crunchbase, and any news coverage you find.
-    Use the search and scrape tools. Keep the URL or named source for
-    every key fact.
+    Scrape the team, about, and leadership pages and keep every scraped
+    name and title. Use the search and scrape tools. Keep the full URL
+    for every key fact. Prefer simple unquoted search terms. If a search
+    fails, retry with simpler terms rather than dropping the finding.
 
     COMPANY IDENTITY
     Confirm every source and fact is about {company_name}
@@ -45,13 +49,16 @@ company_profile_task:
     range". If a fact cannot be confirmed, write "not found".
     If research names a different person or a different role for
     {contact_name}, record both the lead title and the researched role.
-    Do not rewrite the lead contact as someone else.
+    Keep the scraped or researched title; do not replace it with the
+    stale lead-input title. Do not rewrite the lead contact as someone
+    else.
 
     CITATION RULES
-    - Every key factual claim needs a source: a URL or a named source
-      such as the company site, LinkedIn, or a news outlet.
+    - Every key factual claim needs a source URL. A bare publication
+      name without a URL is incomplete.
     - Put the citation on the same line as the claim, using
-      [source: URL or named source].
+      [source: https://...]. If you only have a named source, still
+      record the name and mark the citation [missing URL].
     - If you cannot find a source, write the claim and mark it
       [unverified]. Do not state an unsourced claim as fact.
     - If you interpret a fact rather than quoting it, mark the line
@@ -81,7 +88,8 @@ company_profile_task:
   expected_output: >
     A structured company profile containing: company name, founded year,
     HQ location, all operational geographies, primary and secondary
-    industries, employee count range, growth stage, and a brief description.
+    industries, employee count range, growth stage, leadership names and
+    titles, and a brief description.
     Format as clearly labelled fields, not prose. Each key fact must end
     with [source: URL or named source] or [unverified]. Time-sensitive
     claims also need [date: ...] or [as-of: ...], or
@@ -220,8 +228,11 @@ research_report_task:
 
     The report must be structured with clearly labelled sections and must
     not introduce any new claims — only synthesise what was found in the
-    earlier tasks. Keep each claim's source tag. If an earlier claim has
-    no source, mark it [unverified] rather than dropping the tag.
+    earlier tasks. Keep each claim's source tag and URL. If an earlier
+    claim has no source, mark it [unverified] rather than dropping the
+    tag. Do not mark a claim [unverified] when it already has a URL or
+    named source. Preserve every scraped leadership name and title from
+    the earlier tasks, including titles that differ from the lead input.
     Highlight any gaps where information could not be confirmed. Write
     "not found" for missing company facts, including revenue, rather than
     filling the gap with an estimate. Drop look-alike hits and sector
@@ -262,20 +273,23 @@ research_report_task:
   expected_output: >
     A complete company intelligence report in markdown with the following
     sections:
-    1. Company Overview (profile facts, each with a source or [unverified])
+    1. Company Overview (profile facts, each with a source URL or [unverified])
     2. Geographic Presence (all regions and offices, each sourced)
     3. Industries Served
     4. Revenue Range (company-specific figure with confidence, evidence,
        and sources; otherwise "Revenue: not found" and revenue unknown)
     5. Products & Services (service map summary, each item sourced)
     6. Key Differentiators (each sourced)
-    7. Research Gaps (anything that could not be confirmed)
-    8. Service-Relevant Signals (compiled from the earlier tasks, or
+    7. Leadership (every scraped or researched name and current title,
+       each with a source URL when available)
+    8. Research Gaps (anything that could not be confirmed)
+    9. Service-Relevant Signals (compiled from the earlier tasks, or
        "none observed"; each signal dated or marked undated; inferences
        labelled)
-    9. Lead vs Research Conflicts (both values, with no guessed middle
+    10. Lead vs Research Conflicts (both values, with no guessed middle
        figure, or "none detected")
-    10. Sources (the URLs and named sources used)
+    11. Sources (full URLs for every cited source; flag named sources
+       that still lack a URL; do not list uncited sources)
   agent: lead_researcher
 
 recent_signals_task:

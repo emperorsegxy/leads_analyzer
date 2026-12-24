@@ -24,11 +24,13 @@ hook_research_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    {contact_title_check}
     Only a claim with a URL or [source: ...] is sourced. An [unverified]
     claim is not a usable hook. An [inference: ...] may be used only as
     a hedged observation. If a field is disputed, do not hook on either
     figure. If the contact title is disputed, do not attribute a role
-    from research to {contact_name}.
+    from research to {contact_name}. Do not use a claim tagged
+    [not this company] as a hook.
 
     SIGNAL RECENCY
     {recency_notes}
@@ -121,6 +123,8 @@ email_draft_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    {contact_title_check}
+    Do not assert a claim tagged [not this company].
 
     PROVENANCE RULE — non-negotiable:
     Every pain point in the lead context carries an evidence tag:
@@ -275,6 +279,7 @@ email_review_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    {contact_title_check}
 
     Run it against each of these checks:
 

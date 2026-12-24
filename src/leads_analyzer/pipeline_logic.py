@@ -126,6 +126,20 @@ def extract_research_report(crew_result: Any) -> str:
     return raw
 
 
+def extract_research_corpus(crew_result: Any) -> str:
+    """All research task texts, so compile cannot drop earlier scraped facts."""
+    parts: list[str] = []
+    for task in getattr(crew_result, "tasks_output", None) or []:
+        raw = str(getattr(task, "raw", "") or "").strip()
+        if raw:
+            parts.append(raw)
+    if not parts:
+        raw = str(getattr(crew_result, "raw", "") or "").strip()
+        if raw:
+            parts.append(raw)
+    return "\n\n".join(parts)
+
+
 def criterion_verdict(criterion: Any) -> str:
     if criterion is None:
         return "fail"
@@ -264,6 +278,7 @@ def research_inputs(state: Any) -> dict[str, Any]:
         "research_report": state.research_report,
         "citation_notes": getattr(state, "citation_notes", "") or "",
         "fact_conflicts": getattr(state, "fact_conflicts", "") or "",
+        "contact_title_check": getattr(state, "contact_title_check", "") or "",
         "today": getattr(state, "today", "") or "",
         "recency_notes": getattr(state, "recency_notes", "") or "",
         "notes": state.notes,
