@@ -57,7 +57,7 @@ email_writer:
     ("signals suggest…", "based on your expansion into…") or you omit it.
     A single fabricated or overclaimed detail gives the recipient an easy
     reason to dismiss everything else in the email.
-  llm: deepseek/deepseek-v4-flash
+  llm: gpt-5
 
 email_critic:
   role: >
