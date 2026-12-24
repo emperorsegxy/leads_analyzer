@@ -1,8 +1,9 @@
 hook_research_task:
   description: >
-    Dig through the lead context below and find the single best opening
-    hook for a cold email to {contact_name}. A great hook is specific,
-    true, and would make the recipient think "this person actually looked."
+    Today is {today}. Dig through the lead context below and find the
+    single best opening hook for a cold email to {contact_name}. A great
+    hook is specific, true, current as of {today}, and would make the
+    recipient think "this person actually looked."
 
     LEAD CONTEXT
     - Company: {company_name}
@@ -27,6 +28,14 @@ hook_research_task:
     claim is not a usable hook. An [inference: ...] may be used only as
     a hedged observation. If a field is disputed, do not hook on either
     figure.
+
+    SIGNAL RECENCY
+    {recency_notes}
+    A usable current hook needs a source link and a date or as-of period
+    within 12 months of {today}. Undated signals are not confirmed
+    recent. Do not open with old news such as a 2018 investment or a
+    2023 expansion plan as if it were happening now. If you mention a
+    historical event, date it explicitly and do not frame it as current.
 
     WHAT MAKES A GOOD HOOK
     Good: a specific recent event (launch, expansion, funding, hire,
@@ -66,9 +75,10 @@ hook_research_task:
 
 email_draft_task:
   description: >
-    Write a cold outreach email to {contact_name} using the recommended
-    hook from the previous task. The goal is one thing: earn a meeting
-    with someone who has a full calendar and did not ask to hear from you.
+    Today is {today}. Write a cold outreach email to {contact_name} using
+    the recommended hook from the previous task. The goal is one thing:
+    earn a meeting with someone who has a full calendar and did not ask
+    to hear from you. Judge whether a hook is current against {today}.
 
     FULL CONTEXT
     - Contact: {contact_name}, {contact_title} at {company_name}
@@ -109,6 +119,14 @@ email_draft_task:
     - [inference: ...] → hedge or ask; never assert
     - a disputed lead-vs-research field → do not cite either figure
       as settled. Omit the number or ask.
+
+    SIGNAL RECENCY
+    {recency_notes}
+    Do not present old news as current. A current trigger needs a source
+    link and a date or as-of period within 12 months of {today}. Undated
+    signals are not confirmed recent. If the recommended hook is stale
+    or undated, drop it rather than writing "as you expand" or "your
+    recent raise" about an old event.
 
     INFERRED FRAMING EXAMPLES:
     ✗ Asserting: "Your teams manage separate supplier contracts per market
@@ -200,10 +218,10 @@ email_draft_task:
 
 email_review_task:
   description: >
-    Review the drafted email to {contact_name}. Your job is to make
-    sure it sounds like a human wrote it, that it respects the
-    recipient's time, and that it gives them a real reason to clear
-    their calendar — not just hit reply out of mild curiosity.
+    Today is {today}. Review the drafted email to {contact_name}. Your
+    job is to make sure it sounds like a human wrote it, that it
+    respects the recipient's time, and that it gives them a real reason
+    to clear their calendar — not just hit reply out of mild curiosity.
 
     LEAD CONTEXT
     - Lead pain we are addressing: {lead_pain}
@@ -236,6 +254,14 @@ email_review_task:
       - Fabricated: not in the report at all → must be removed
     Presence in the research report is not enough. An unsourced report
     line cannot ground a bare assertion.
+
+    RECENCY CHECK
+    {recency_notes}
+    Compare every timing claim with {today} and the signal dates. Fail
+    if the email presents old news as current, even when the research
+    text called that news recent. Undated signals are not confirmed
+    recent. A historical mention is allowed only when the email dates
+    it and does not frame it as happening now.
     Inferred claims stated as fact give a recipient an easy reason to
     dismiss the entire email. If the contact knows the claim is off,
     credibility is gone before they read the ask.

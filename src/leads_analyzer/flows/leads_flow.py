@@ -25,6 +25,11 @@ from leads_analyzer.pipeline_logic import (
     research_inputs,
 )
 from leads_analyzer.research_quality import review_research
+from leads_analyzer.signal_recency import (
+    apply_email_recency_gate,
+    email_recency_issues,
+    today_iso,
+)
 
 
 class LeadsFlowState(BaseModel):
@@ -40,6 +45,7 @@ class LeadsFlowState(BaseModel):
     funding_stage: str = ""
     recent_signals: str = ""
     notes: str = ""
+    today: str = ""
     threshold: int = 60
     service_catalogue: str = ""
     sender_name: str = ""
@@ -50,6 +56,7 @@ class LeadsFlowState(BaseModel):
     research_report: str = ""
     citation_notes: str = ""
     fact_conflicts: str = ""
+    recency_notes: str = ""
 
     # ── Qualification ─────────────────────────────────────────────────
     qualified: bool = False
@@ -152,6 +159,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         self._load_service_catalogue()
         print(f"\n      Service catalogue source: {self.state.catalogue_source}")
 
+        if not self.state.today:
+            self.state.today = today_iso()
+        print(f"      As-of date: {self.state.today}")
+
         print(f"\n[1/7] Researching {self.state.company_name}...")
         result = ResearchCrew().crew().kickoff(inputs={
             "company_name": self.state.company_name,
@@ -163,6 +174,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "industry": self.state.industry,
             "funding_stage": self.state.funding_stage,
             "notes": self.state.notes,
+            "today": self.state.today,
         })
         self._add_usage(result.token_usage)
         report = extract_research_report(result)
@@ -185,11 +197,14 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 "location": self.state.location,
                 "industry": self.state.industry,
             },
+            today=self.state.today,
         )
         self.state.research_report = quality.report
         self.state.recent_signals = quality.recent_signals
         self.state.citation_notes = quality.citation_notes
         self.state.fact_conflicts = quality.fact_conflicts
+        self.state.recency_notes = quality.recency_notes
+        self.state.today = quality.today or self.state.today
         report_path = output_dir() / "research_report.md"
         report_path.write_text(quality.report, encoding="utf-8")
         print("      Research complete. Recent signals discovered.")
@@ -328,6 +343,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "research_report": self.state.research_report,
             "citation_notes": self.state.citation_notes,
             "fact_conflicts": self.state.fact_conflicts,
+            "today": self.state.today,
+            "recency_notes": self.state.recency_notes,
             "buyer_context": self.state.buyer_context,
             "primary_trigger": self.state.primary_trigger,
             "lead_pain": self.state.lead_pain,
@@ -359,6 +376,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "recent_signals": self.state.recent_signals,
             "citation_notes": self.state.citation_notes,
             "fact_conflicts": self.state.fact_conflicts,
+            "today": self.state.today,
+            "recency_notes": self.state.recency_notes,
             "buyer_context": self.state.buyer_context,
             "primary_trigger": self.state.primary_trigger,
             "lead_pain": self.state.lead_pain,
@@ -415,6 +434,16 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             validation = validation_result.pydantic
             if validation is None:
                 raise RuntimeError("Email validator crew did not return a structured ValidationResult.")
+
+            recency_issues = email_recency_issues(
+                email.body,
+                recent_signals=self.state.recent_signals,
+                report=self.state.research_report,
+                today=self.state.today,
+            )
+            if recency_issues:
+                validation = apply_email_recency_gate(validation, recency_issues)
+                print("         Recency check failed: old or undated news presented as current.")
 
             passed = email_passes(validation)
             quality = email_quality_key(validation, passed=passed)
@@ -534,6 +563,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             f"## Recommendation Reasoning\n{self.state.recommendation_reasoning}\n\n"
             f"## Catalogue Source\n{self.state.catalogue_source}\n\n"
             f"## Research Citation Notes\n{self.state.citation_notes}\n\n"
+            f"## Signal Recency\n{self.state.recency_notes}\n\n"
             f"## Lead vs Research Conflicts\n{self.state.fact_conflicts}\n",
         )
 

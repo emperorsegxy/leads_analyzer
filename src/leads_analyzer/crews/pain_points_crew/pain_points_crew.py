@@ -50,6 +50,7 @@ class PainPointsCrew:
             config=self.agents_config["buyer_persona_analyst"],  # type: ignore[index]
             tools=[SerperDevTool(), ScrapeWebsiteTool()],
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -58,6 +59,7 @@ class PainPointsCrew:
             config=self.agents_config["operational_pain_analyst"],  # type: ignore[index]
             tools=[SerperDevTool(), ScrapeWebsiteTool()],
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -66,6 +68,7 @@ class PainPointsCrew:
             config=self.agents_config["strategic_pain_analyst"],  # type: ignore[index]
             tools=[SerperDevTool(), ScrapeWebsiteTool()],
             verbose=True,
+            inject_date=True,
         )
 
     @task

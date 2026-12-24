@@ -1,9 +1,11 @@
 catalogue_mapping_task:
   description: >
-    Read the pain profile below and scan our service catalogue. Your job
-    is to identify every service that has a legitimate connection to at
-    least one of the buyer's pain points. Do not filter yet — that comes
-    next. Do not invent connections that are not there.
+    Today is {today}. Read the pain profile below and scan our service
+    catalogue. Your job is to identify every service that has a
+    legitimate connection to at least one of the buyer's pain points. Do
+    not filter yet — that comes next. Do not invent connections that are
+    not there. Use {recency_notes} when a pain depends on a current
+    trigger.
 
     BUYER PAIN PROFILE
     - Company: {company_name}

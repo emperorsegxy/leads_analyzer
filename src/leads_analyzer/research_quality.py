@@ -14,7 +14,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Mapping
+
+from leads_analyzer.signal_recency import (
+    annotate_signals,
+    format_recency_notes,
+    today_iso,
+    utc_today,
+)
 
 QUALITY_HEADING = "## Research Quality Checks"
 
@@ -124,6 +132,8 @@ class ResearchQualityResult:
     unverified_claims: list[str] = field(default_factory=list)
     inferences: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
+    recency_notes: str = ""
+    today: str = ""
 
 
 def _as_mapping(lead: Any) -> dict[str, str]:
@@ -552,6 +562,14 @@ def format_fact_conflicts(conflicts: list[FactConflict], contradictions: list[st
     return "\n".join(lines)
 
 
+def _as_of_date(today: str | date | None) -> date:
+    if today is None or today == "":
+        return utc_today()
+    if isinstance(today, date):
+        return utc_today(today)
+    return utc_today(date.fromisoformat(today_iso(today)))
+
+
 def _quality_block(result: ResearchQualityResult) -> str:
     source_lines = [f"- {source}" for source in result.sources] or ["- none recorded"]
     unverified_lines = [f"- {claim}" for claim in result.unverified_claims] or ["- none"]
@@ -585,38 +603,82 @@ def _quality_block(result: ResearchQualityResult) -> str:
             "### Contradictions",
             *contradiction_lines,
             "",
+            "### Signal Recency",
+            result.recency_notes or "No recency notes recorded.",
+            "",
         ]
     )
 
 
-def annotate_recent_signals(signals: str, report: str = "") -> str:
+def annotate_recent_signals(
+    signals: str,
+    report: str = "",
+    today: str | date | None = None,
+) -> str:
     text = (signals or "").strip()
     if not text:
         return text
+    as_of = _as_of_date(today)
     if line_has_source(text) or line_is_unverified(text) or line_is_inference(text):
         labelled, _ = label_inferences(text)
-        return labelled.strip()
-    # If the compiled report already sourced the same facts, still require the
-    # summary itself to carry a source or an unverified mark.
-    _ = report
-    labelled, _ = label_inferences(text + " [unverified]")
-    return labelled.strip()
+    else:
+        # If the compiled report already sourced the same facts, still require the
+        # summary itself to carry a source or an unverified mark.
+        _ = report
+        labelled, _ = label_inferences(text + " [unverified]")
+    return annotate_signals(labelled.strip(), as_of)
+
+
+def annotate_service_relevant_signals(report: str, today: str | date | None = None) -> str:
+    """Date-check service-relevant signal lines that later stages treat as triggers."""
+    as_of = _as_of_date(today)
+    lines = (report or "").splitlines()
+    out: list[str] = []
+    in_signals = False
+    in_quality = False
+    for line in lines:
+        if line.strip() == QUALITY_HEADING:
+            in_quality = True
+        if HEADING_RE.match(line):
+            title = HEADING_RE.sub("", line).strip().lower()
+            in_signals = (not in_quality) and (
+                "service-relevant" in title or title == "recent signals"
+            )
+            out.append(line)
+            continue
+        if in_quality or not in_signals or not _looks_like_claim(line):
+            out.append(line)
+            continue
+        prefix = ""
+        body = line
+        bullet = re.match(r"^(\s*[-*]\s+)", line)
+        if bullet:
+            prefix = bullet.group(1)
+            body = line[bullet.end():]
+        annotated = annotate_signals(body, as_of)
+        annotated = annotated.lstrip("- ").strip()
+        out.append(f"{prefix}{annotated}")
+    return "\n".join(out).rstrip() + ("\n" if report else "")
 
 
 def review_research(
     report: str,
     lead: Any = None,
     recent_signals: str = "",
+    today: str | date | None = None,
 ) -> ResearchQualityResult:
     """Annotate a research report so later stages can see source quality."""
+    as_of = _as_of_date(today)
     cleaned = _strip_quality_block(report)
     marked, _ = mark_unsourced_claims(cleaned)
     labelled, inferences = label_inferences(marked)
+    labelled = annotate_service_relevant_signals(labelled, as_of)
     sources = extract_source_labels(labelled)
     unverified = collect_unverified_claims(labelled)
     conflicts = detect_lead_research_conflicts(lead, labelled)
-    annotated_signals = annotate_recent_signals(recent_signals, labelled)
+    annotated_signals = annotate_recent_signals(recent_signals, labelled, as_of)
     contradictions = detect_contradictions(labelled, annotated_signals)
+    recency_notes = format_recency_notes(annotated_signals, as_of, labelled)
     result = ResearchQualityResult(
         report="",
         recent_signals=annotated_signals,
@@ -627,6 +689,8 @@ def review_research(
         unverified_claims=unverified,
         inferences=inferences,
         sources=sources,
+        recency_notes=recency_notes,
+        today=as_of.isoformat(),
     )
     result.report = labelled.rstrip() + "\n" + _quality_block(result)
     return result

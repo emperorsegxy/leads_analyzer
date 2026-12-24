@@ -28,6 +28,7 @@ class ResearchCrew:
             config=self.agents_config["lead_researcher"],  # type: ignore[index]
             tools=[SerperDevTool(), ScrapeWebsiteTool()],
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -36,6 +37,7 @@ class ResearchCrew:
             config=self.agents_config["financial_analyst"],  # type: ignore[index]
             tools=[SerperDevTool(), ScrapeWebsiteTool()],
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -44,6 +46,7 @@ class ResearchCrew:
             config=self.agents_config["services_analyst"],  # type: ignore[index]
             tools=[SerperDevTool(), ScrapeWebsiteTool()],
             verbose=True,
+            inject_date=True,
         )
 
     @task

@@ -126,6 +126,7 @@ def test_inferences_are_labelled_and_hiring_contradiction_is_flagged():
     assert any("without extra hiring" in item for item in contradictions)
     assert "Contradiction:" in reviewed.fact_conflicts
     assert "[unverified]" in reviewed.recent_signals
+    assert "not confirmed recent" in reviewed.recent_signals
 
 
 def test_citation_guardrail_marks_an_unsourced_report():
@@ -168,6 +169,7 @@ def test_research_and_later_crew_placeholders_are_supplied():
         "industry",
         "funding_stage",
         "notes",
+        "today",
     }
     assert placeholders("researcher_crew") <= research_inputs_supplied
 
@@ -200,9 +202,13 @@ def test_downstream_inputs_include_citation_and_conflict_notes():
     flow.state.research_report = "report"
     flow.state.citation_notes = "Unverified claims are marked [unverified]."
     flow.state.fact_conflicts = "Employee count is disputed."
+    flow.state.today = "2026-12-24"
+    flow.state.recency_notes = "Undated signals are not confirmed recent."
     inputs = research_inputs(flow.state)
     assert inputs["citation_notes"] == flow.state.citation_notes
     assert inputs["fact_conflicts"] == flow.state.fact_conflicts
+    assert inputs["today"] == "2026-12-24"
+    assert inputs["recency_notes"] == flow.state.recency_notes
     assert inputs["employee_count"] == "200-500"
 
     email = SimpleNamespace(subject_line="Subject", body="Body", word_count=160)
@@ -211,3 +217,5 @@ def test_downstream_inputs_include_citation_and_conflict_notes():
     for payload in (drafter, validator):
         assert payload["citation_notes"] == flow.state.citation_notes
         assert payload["fact_conflicts"] == flow.state.fact_conflicts
+        assert payload["today"] == "2026-12-24"
+        assert payload["recency_notes"] == flow.state.recency_notes

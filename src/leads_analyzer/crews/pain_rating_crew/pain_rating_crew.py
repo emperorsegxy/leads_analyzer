@@ -44,6 +44,7 @@ class PainRatingCrew:
         return Agent(
             config=self.agents_config["pain_severity_analyst"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -51,6 +52,7 @@ class PainRatingCrew:
         return Agent(
             config=self.agents_config["service_opportunity_analyst"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -58,6 +60,7 @@ class PainRatingCrew:
         return Agent(
             config=self.agents_config["priority_strategist"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @task

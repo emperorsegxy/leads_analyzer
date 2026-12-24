@@ -31,6 +31,7 @@ class EmailDrafterCrew:
         return Agent(
             config=self.agents_config["hook_finder"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -38,6 +39,7 @@ class EmailDrafterCrew:
         return Agent(
             config=self.agents_config["email_writer"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @agent
@@ -45,6 +47,7 @@ class EmailDrafterCrew:
         return Agent(
             config=self.agents_config["email_critic"],  # type: ignore[index]
             verbose=True,
+            inject_date=True,
         )
 
     @task

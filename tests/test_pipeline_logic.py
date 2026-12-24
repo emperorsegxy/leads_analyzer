@@ -363,6 +363,8 @@ def test_drafter_and_validator_see_tagged_pain_lists():
         assert "{strategic_pain_points}" in text
         assert "{citation_notes}" in text
         assert "{fact_conflicts}" in text
+        assert "{today}" in text
+        assert "{recency_notes}" in text
         assert "[unverified]" in text
         assert "[source:" in text
 

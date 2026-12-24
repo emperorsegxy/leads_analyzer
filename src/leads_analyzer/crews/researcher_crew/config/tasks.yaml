@@ -1,6 +1,7 @@
 company_profile_task:
   description: >
-    Research {company_name} and produce a structured company overview.
+    Today is {today}. Research {company_name} and produce a structured
+    company overview.
 
     Find and document:
     - Full legal name and any known trade names or brands
@@ -61,7 +62,7 @@ company_profile_task:
 
 financial_research_task:
   description: >
-    Estimate the annual revenue range for {company_name} using publicly
+    Today is {today}. Estimate the annual revenue range for {company_name} using publicly
     available signals. Do not fabricate figures — only use evidence you
     can cite.
 
@@ -113,7 +114,7 @@ financial_research_task:
 
 services_research_task:
   description: >
-    Map the complete product and service portfolio of {company_name}.
+    Today is {today}. Map the complete product and service portfolio of {company_name}.
 
     Research and document:
     - All named products, platforms, or service lines
@@ -158,9 +159,9 @@ services_research_task:
 
 research_report_task:
   description: >
-    Compile the outputs from the company profile, financial, and services
-    research into a single, polished company intelligence report for
-    {company_name}.
+    Today is {today}. Compile the outputs from the company profile,
+    financial, and services research into a single, polished company
+    intelligence report for {company_name}.
 
     The report must be structured with clearly labelled sections and must
     not introduce any new claims — only synthesise what was found in the
@@ -208,8 +209,9 @@ research_report_task:
 
 recent_signals_task:
   description: >
-    Search for the most recent public signals about {company_name} covering
-    roughly the last 6–12 months.
+    Today is {today}. Search for the most recent public signals about
+    {company_name} covering roughly the last 6–12 months before {today}.
+    Judge recency against {today}, not against the article's own wording.
 
     Look for:
     - Funding announcements or investment news
@@ -223,10 +225,17 @@ recent_signals_task:
     Use the company website ({company_website}), Google News, TechCrunch,
     LinkedIn, and job boards as sources.
 
-    CITATION RULES
-    - The summary must name the source of each signal: a URL or a named
-      outlet, filing, job board, or company page.
-    - If a signal has no source, say it is unverified.
+    CITATION AND DATE RULES
+    - Every signal needs a date or as-of period AND a source link (URL).
+      Put both on the same line: [date: YYYY-MM-DD or YYYY-MM] or
+      [as-of: early 2023 / Q1 2025] and [source: https://...].
+    - A named outlet without a URL is not enough for a recent trigger.
+    - If a signal has no source link, mark it [unverified].
+    - If a signal has no date or as-of period, mark it
+      [undated: not confirmed recent]. Do not call it recent.
+    - Compare each date with {today}. If the event is older than 12
+      months, label it stale. Do not describe 2018 funding or a 2023
+      expansion plan as recent news in {today}.
     - Do not turn reviews or hiring posts into an "explicit need".
       Label interpretations as inferences.
     - If recent signals contradict the research report, say so.
@@ -242,14 +251,16 @@ recent_signals_task:
     to something we can act on.
   expected_output: >
     A JSON object with a single key "recent_signals" whose value is a
-    2–4 sentence plain-English summary of the most significant recent
-    developments for {company_name}. Focus on signals that suggest
+    bullet list of the most significant developments for {company_name}.
+    One signal per line. Each line must include the claim, a date or
+    as-of period, and a source URL. Focus on signals that suggest
     urgency, growth, or change — things a sales team would want to
-    reference in an outreach email. Include the source URL or named
-    source for each signal. If a signal has no source, mark it
-    unverified. Example format:
-    {"recent_signals": "Paystack launched business accounts in Q1 2025
-    [source: https://paystack.com/blog] and is hiring in Kenya and Ghana
-    [source: LinkedIn jobs]."}
+    reference in an outreach email. If a signal has no source URL, mark
+    it unverified. If it has no date, mark it undated and not confirmed
+    recent. Do not call a signal recent unless its date is within 12
+    months of {today}. Example format:
+    {"recent_signals": "- Paystack launched business accounts
+    [date: 2025-03] [source: https://paystack.com/blog]\n- Hiring in
+    Kenya and Ghana [as-of: 2026-11] [source: https://linkedin.com/jobs]"}
   agent: lead_researcher
   context: [research_report_task]

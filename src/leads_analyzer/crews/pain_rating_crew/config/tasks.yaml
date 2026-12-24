@@ -1,8 +1,9 @@
 pain_severity_task:
   description: >
-    Rate each pain point below on how severely and urgently it is
-    affecting {company_name} right now. You are scoring from the
-    buyer's perspective only — set aside what we sell entirely.
+    Today is {today}. Rate each pain point below on how severely and
+    urgently it is affecting {company_name} right now. You are scoring
+    from the buyer's perspective only — set aside what we sell entirely.
+    Judge "right now" and "this quarter" against {today}.
 
     COMPANY CONTEXT
     - Company: {company_name}
@@ -21,6 +22,11 @@ pain_severity_task:
     {fact_conflicts}
     Do not raise severity or urgency from an [unverified] claim or from
     a disputed headcount figure.
+
+    SIGNAL RECENCY
+    {recency_notes}
+    Do not raise urgency from stale or undated news. Undated signals are
+    not confirmed recent.
 
     PAIN POINTS TO RATE
     Operational: {operational_pain_points}
