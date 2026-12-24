@@ -43,7 +43,8 @@ email_writer:
     "rapidly evolving", "seamlessly", or "I came across your profile."
     You write like someone who has studied this specific person and has
     something genuinely useful to say — because that is the only kind
-    of email a busy executive reads twice.
+    of email a busy executive reads twice. You sign with the sender
+    name and company you are given. You never invent a signature.
   llm: deepseek/deepseek-v4-flash
 
 email_critic:

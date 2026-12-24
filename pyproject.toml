@@ -1,14 +1,20 @@
 [project]
 name = "leads_analyzer"
 version = "0.1.0"
-description = "leads_analyzer using crewAI"
+description = "CrewAI flow for 3GS lead research, qualification, and outreach drafting"
 authors = [{ name = "Your Name", email = "you@example.com" }]
 requires-python = ">=3.10,<3.14"
 dependencies = [
-    "crewai[tools]==1.14.0",
+    "crewai[tools]==1.14.7",
     "langchain>=1.3.11",
     "openai>=2.41.1",
     "pinecone>=9.1.0",
+    "python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
 ]
 
 [project.scripts]
@@ -23,3 +29,7 @@ build-backend = "hatchling.build"
 
 [tool.crewai]
 type = "flow"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -86,7 +86,6 @@ research_report_task:
     6. Key Differentiators
     7. Research Gaps (anything that could not be confirmed)
   agent: lead_researcher
-  output_file: output/research_report.md
 
 recent_signals_task:
   description: >
@@ -115,5 +114,4 @@ recent_signals_task:
     engineering blog post details multi-currency infrastructure work,
     signalling imminent cross-border expansion."}
   agent: lead_researcher
-  output_file: output/recent_signals.md
   context: [research_report_task]

@@ -14,6 +14,7 @@ class CriteriaCheck(BaseModel):
 class ValidationResult(BaseModel):
     iteration: int                     # 1-5, tracked by the flow
     verdict: str                       # "passed" | "failed" | "max_iterations_reached"
+    grounded: CriteriaCheck
     warm: CriteriaCheck
     genuinely_human: CriteriaCheck
     kind: CriteriaCheck
@@ -29,12 +30,13 @@ class ValidationResult(BaseModel):
 
     @property
     def passed(self) -> bool:
-        return self.verdict == "passed"
+        from leads_analyzer.pipeline_logic import email_passes
+        return email_passes(self)
 
     @property
     def should_retry(self) -> bool:
-        """True when the email failed but iterations remain. Used by the flow."""
-        return self.verdict == "failed" and self.iteration < 5
+        """True when the email failed the computed gate and iterations remain."""
+        return (not self.passed) and self.iteration < 5
 
 
 @CrewBase
