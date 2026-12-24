@@ -20,6 +20,9 @@ from typing import Any, Mapping
 from leads_analyzer.signal_recency import (
     annotate_signals,
     format_recency_notes,
+    looks_like_event_line,
+    looks_like_financial_table_line,
+    parse_as_of_period,
     today_iso,
     utc_today,
 )
@@ -661,6 +664,46 @@ def annotate_service_relevant_signals(report: str, today: str | date | None = No
     return "\n".join(out).rstrip() + ("\n" if report else "")
 
 
+def annotate_dated_event_lines(report: str, today: str | date | None = None) -> str:
+    """Date-check event claims anywhere in the report, not only service-relevant signals."""
+    as_of = _as_of_date(today)
+    lines = (report or "").splitlines()
+    out: list[str] = []
+    in_quality = False
+    in_gaps = False
+    in_signals = False
+    for line in lines:
+        if line.strip() == QUALITY_HEADING:
+            in_quality = True
+        if HEADING_RE.match(line):
+            title = HEADING_RE.sub("", line).strip().lower()
+            in_gaps = "research gap" in title
+            in_signals = (not in_quality) and (
+                "service-relevant" in title or title == "recent signals"
+            )
+            out.append(line)
+            continue
+        if in_quality or in_gaps or in_signals or not _looks_like_claim(line):
+            out.append(line)
+            continue
+        if looks_like_financial_table_line(line) and not looks_like_event_line(line):
+            out.append(line)
+            continue
+        if not parse_as_of_period(line) or not looks_like_event_line(line):
+            out.append(line)
+            continue
+        prefix = ""
+        body = line
+        bullet = re.match(r"^(\s*[-*]\s+)", line)
+        if bullet:
+            prefix = bullet.group(1)
+            body = line[bullet.end():]
+        annotated = annotate_signals(body, as_of)
+        annotated = annotated.lstrip("- ").strip()
+        out.append(f"{prefix}{annotated}")
+    return "\n".join(out).rstrip() + ("\n" if report else "")
+
+
 def review_research(
     report: str,
     lead: Any = None,
@@ -673,6 +716,7 @@ def review_research(
     marked, _ = mark_unsourced_claims(cleaned)
     labelled, inferences = label_inferences(marked)
     labelled = annotate_service_relevant_signals(labelled, as_of)
+    labelled = annotate_dated_event_lines(labelled, as_of)
     sources = extract_source_labels(labelled)
     unverified = collect_unverified_claims(labelled)
     conflicts = detect_lead_research_conflicts(lead, labelled)

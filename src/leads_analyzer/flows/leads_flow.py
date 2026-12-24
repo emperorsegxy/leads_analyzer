@@ -440,6 +440,21 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 recent_signals=self.state.recent_signals,
                 report=self.state.research_report,
                 today=self.state.today,
+                extra_context="\n".join(
+                    part
+                    for part in (
+                        self.state.recency_notes,
+                        self.state.citation_notes,
+                        self.state.fact_conflicts,
+                        self.state.buyer_context,
+                        self.state.primary_trigger,
+                        self.state.lead_pain,
+                        self.state.operational_pain_points,
+                        self.state.strategic_pain_points,
+                    )
+                    if part
+                ),
+                company_name=self.state.company_name,
             )
             if recency_issues:
                 validation = apply_email_recency_gate(validation, recency_issues)

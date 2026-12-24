@@ -4,12 +4,12 @@ CrewAI flow that researches a company, qualifies the lead, analyses buyer pain, 
 
 ## Pipeline
 
-1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals. Agents are given today's date. Each recent trigger needs a date or as-of period and a source link. Key claims keep a URL or named source; unsourced claims are marked unverified; undated signals are treated as not confirmed recent; lead-input conflicts and contradictory signals are flagged before later stages run.
+1. Load the full 3GS catalogue (or the one supplied with the lead), then research the company and compile a report plus recent signals. Agents are given today's date. Each recent trigger and other time-sensitive claim needs a date or as-of period and a source link. Key claims keep a URL or named source; unsourced claims are marked unverified; undated signals are treated as not confirmed recent; lead-input conflicts and contradictory signals are flagged before later stages run.
 2. Qualify the lead against a 60-point default threshold. The flow recomputes the total from the five criterion scores.
 3. Analyse operational and strategic pain points, using the full research report and the catalogue.
 4. Rate and prioritise pains against the catalogue.
 5. Match a headline service.
-6. Draft and validate an outreach email (up to 10 attempts), keeping the strongest draft. The validator rejects emails that present old or undated news as current, judged against today's date and the signal dates.
+6. Draft and validate an outreach email (up to 10 attempts), keeping the strongest draft. The validator rejects emails that present old or undated news as current, judged against today's date and dated facts in the recent signals, the full research report, and the other dated context the email stage receives.
 
 ## Installation
 

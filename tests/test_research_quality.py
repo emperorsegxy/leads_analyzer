@@ -129,6 +129,24 @@ def test_inferences_are_labelled_and_hiring_contradiction_is_flagged():
     assert "not confirmed recent" in reviewed.recent_signals
 
 
+def test_review_research_dates_stale_events_outside_service_relevant_signals():
+    report = """## Company Overview
+Wakanow received a $40M investment from Carlyle in December 2018 [source: https://example.com/carlyle-2018]
+## Geographic Presence
+Planned expansion into the UK, Senegal and Côte d'Ivoire in 2023.
+## Service-Relevant Signals
+- Hiring for fintech partnerships [date: 2026-10] [source: https://example.com/hiring]
+"""
+    reviewed = review_research(
+        report,
+        recent_signals="- Hiring for fintech partnerships [date: 2026-10] [source: https://example.com/hiring]",
+        today="2026-12-24",
+    )
+    assert "2018" in reviewed.recency_notes
+    assert "stale=" in reviewed.recency_notes
+    assert "[stale:" in reviewed.report
+
+
 def test_citation_guardrail_marks_an_unsourced_report():
     ok, annotated = research_report_citation_guardrail(SimpleNamespace(raw=WAKANOW_REPORT))
     assert ok is True

@@ -38,6 +38,17 @@ company_profile_task:
     - If you interpret a fact rather than quoting it, mark the line
       [inference: what you inferred from].
 
+    DATE RULES
+    - Every time-sensitive claim — funding, investment, expansion,
+      launch, hire, partnership, office opening — needs a date or
+      as-of period on the same line: [date: YYYY-MM-DD or YYYY-MM]
+      or [as-of: early 2023 / Q1 2025].
+    - A bare year such as "in 2023" still counts as a date; write it
+      explicitly rather than leaving the event undated.
+    - If you cannot find a date, mark the claim
+      [undated: not confirmed recent]. Do not call it recent.
+    - Compare each date with {today}. Older than 12 months is stale.
+
     OUR SERVICE CATALOGUE — for context only, not to be repeated verbatim
     in the profile
     {service_catalogue}
@@ -53,9 +64,12 @@ company_profile_task:
     HQ location, all operational geographies, primary and secondary
     industries, employee count range, growth stage, and a brief description.
     Format as clearly labelled fields, not prose. Each key fact must end
-    with [source: URL or named source] or [unverified]. End with a short
-    "Service-Relevant Signals" note on anything observed that echoes a
-    catalogue trigger, or "none observed." Label any interpreted signal
+    with [source: URL or named source] or [unverified]. Time-sensitive
+    claims also need [date: ...] or [as-of: ...], or
+    [undated: not confirmed recent] if no date can be found. End with a
+    short "Service-Relevant Signals" note on anything observed that echoes
+    a catalogue trigger, or "none observed." Each of those signals needs
+    a date or as-of period and a source. Label any interpreted signal
     as [inference: ...]. If employee count, location, or industry conflicts
     with the lead-supplied facts, list both values.
   agent: lead_researcher
@@ -93,6 +107,10 @@ financial_research_task:
       estimate [unverified].
     - Industry-multiple reasoning is an inference: mark it
       [inference: ...].
+    - Funding rounds, investments, and other time-sensitive financial
+      events need a date or as-of period on the same line as the source.
+      If no date can be found, mark the event
+      [undated: not confirmed recent].
 
     OUR SERVICE CATALOGUE — for context only
     {service_catalogue}
@@ -107,9 +125,10 @@ financial_research_task:
     and a one-sentence rationale for the range. Each figure and signal
     must carry [source: URL or named source] or [unverified]. Flag if no
     reliable signals could be found. Flag any conflict with the
-    lead-supplied employee count or revenue. End with a short
+    lead-supplied employee count or revenue. Funding and investment
+    events must include a date or as-of period. End with a short
     "Service-Relevant Signals" note on anything observed that echoes a
-    catalogue trigger, or "none observed."
+    catalogue trigger, or "none observed." Date each of those signals.
   agent: financial_analyst
 
 services_research_task:
@@ -137,6 +156,9 @@ services_research_task:
     - Review complaints are observations. A need for reputation work is
       an inference: mark it [inference: based on the cited reviews].
       Do not write "explicit need" unless a public source actually says so.
+    - Partnerships, launches, and other time-sensitive findings need a
+      date or as-of period on the same line. If no date can be found,
+      mark the line [undated: not confirmed recent].
 
     OUR SERVICE CATALOGUE — for context only
     {service_catalogue}
@@ -153,8 +175,9 @@ services_research_task:
     notable integrations or certifications. Use a structured list format.
     Each item must carry [source: URL or named source] or [unverified].
     End with a short "Service-Relevant Signals" note on anything directly
-    observed that echoes a catalogue trigger, or "none observed." Label
-    interpretations as inferences.
+    observed that echoes a catalogue trigger, or "none observed." Date
+    each of those signals, or mark it undated. Label interpretations as
+    inferences.
   agent: services_analyst
 
 research_report_task:
@@ -170,7 +193,9 @@ research_report_task:
     Highlight any gaps where information could not be confirmed. Also
     compile a Service-Relevant Signals section from the notes surfaced in
     the company, financial, and services research above — do not introduce
-    anything new there either.
+    anything new there either. Keep each signal's date or as-of period.
+    If a time-sensitive claim elsewhere in the report has a date, keep
+    that date on the same line. Do not drop dates while compiling.
 
     LEAD-SUPPLIED FACTS
     - Employees: {employee_count}
@@ -191,6 +216,8 @@ research_report_task:
     - If signals contradict each other — for example hiring posts and a
       claim of growing without extra hiring — flag the contradiction
       instead of smoothing it over.
+    - Time-sensitive claims keep a date or as-of period. If an earlier
+      event has no date, mark it [undated: not confirmed recent].
   expected_output: >
     A complete company intelligence report in markdown with the following
     sections:
@@ -202,7 +229,8 @@ research_report_task:
     6. Key Differentiators (each sourced)
     7. Research Gaps (anything that could not be confirmed)
     8. Service-Relevant Signals (compiled from the earlier tasks, or
-       "none observed"; inferences labelled)
+       "none observed"; each signal dated or marked undated; inferences
+       labelled)
     9. Lead vs Research Conflicts (both values, or "none detected")
     10. Sources (the URLs and named sources used)
   agent: lead_researcher

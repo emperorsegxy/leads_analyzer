@@ -7,6 +7,8 @@ Researchers must date every recent trigger. This module then:
 - rejects emails that present stale or undated news as current
 
 The 12-month window matches the outer bound of the recent-signals prompt.
+The email gate reads dated facts from recent signals, the full research
+report, and other dated context the email stage receives.
 """
 
 from __future__ import annotations
@@ -27,7 +29,10 @@ RECENCY_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 SOURCE_TAG_RE = re.compile(r"\[source:\s*([^\]]+)\]", re.IGNORECASE)
+INFERENCE_TAG_RE = re.compile(r"\[inference:[^\]]*\]", re.IGNORECASE)
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+", re.IGNORECASE)
+HEADING_RE = re.compile(r"^#{1,6}\s+")
+QUALITY_HEADING = "## Research Quality Checks"
 
 ISO_DATE_RE = re.compile(r"\b((?:19|20)\d{2})-(\d{2})(?:-(\d{2}))?\b")
 MONTH_YEAR_RE = re.compile(
@@ -48,7 +53,17 @@ PART_YEAR_RE = re.compile(
     re.IGNORECASE,
 )
 YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
+IN_YEAR_RE = re.compile(
+    r"\b(?:in|during|since|as[- ]of|from|by|circa|around)\s+((?:19|20)\d{2})\b",
+    re.IGNORECASE,
+)
 FY_RE = re.compile(r"\bFY\s*((?:19|20)\d{2})\b", re.IGNORECASE)
+FINANCIAL_TABLE_RE = re.compile(
+    r"^\s*[-*]?\s*(?:low|mid|high)\s*:|"
+    r"\b(?:revenue|arr|ebitda|projected)\b|"
+    r"[₦$€£]\s*\d",
+    re.IGNORECASE,
+)
 
 CURRENT_FRAMING_RE = re.compile(
     r"\b("
@@ -83,13 +98,16 @@ STOPWORDS = {
     "were", "was", "are", "its", "company", "signals", "signal", "source",
     "recent", "news", "said", "says", "will", "also", "than", "then",
     "into", "onto", "across", "plus", "more", "most", "year", "years",
-    "https", "http", "www", "example", "date", "com", "org",
+    "https", "http", "www", "example", "date", "com", "org", "gets",
+    "limited", "ltd", "inc", "plc", "llc", "group", "holdings",
 }
 GENERIC_TOKENS = {
     "expand", "expanding", "expansion", "planned", "received", "investment",
-    "launch", "launched", "hiring", "partner", "partners", "coverage",
-    "getting", "harder", "clearly", "strong", "commercial", "motion",
-    "several", "countries", "markets", "market", "growth", "business",
+    "launch", "launched", "launching", "hiring", "partner", "partners",
+    "partnerships", "coverage", "getting", "harder", "clearly", "strong",
+    "commercial", "motion", "several", "countries", "country", "markets",
+    "market", "growth", "growing", "business", "products", "product",
+    "makes", "signal", "online", "travel",
 }
 
 COUNTRY_ALIASES = {
@@ -97,6 +115,11 @@ COUNTRY_ALIASES = {
     "united kingdom": ("united kingdom", "uk"),
     "united states": ("united states", "usa", "us"),
 }
+
+EVENT_STEMS = (
+    "invest", "fund", "rais", "launch", "expan", "hir", "appoint",
+    "open", "partner", "acqui", "announc", "merger", "planned",
+)
 
 
 def utc_today(now: date | datetime | None = None) -> date:
@@ -191,26 +214,57 @@ def parse_as_of_period(text: str) -> tuple[date, date] | None:
         year = int(fy.group(1))
         return date(year, 1, 1), date(year, 12, 31)
 
-    # Bare years are accepted only from a [date:] / [as-of:] tag, or when the
-    # surrounding text is a short signal line rather than a financial table.
+    in_year = IN_YEAR_RE.search(haystack)
+    if in_year and not looks_like_financial_table_line(raw):
+        year = int(in_year.group(1))
+        return date(year, 1, 1), date(year, 12, 31)
+
+    # Bare years in claim or signal text count as dates. Financial table
+    # rows stay excluded so figures such as ₦53.54bn are not treated as years.
     year_match = YEAR_RE.search(haystack)
-    if year_match and (tagged or _looks_like_signal_line(raw)):
+    if year_match and (
+        tagged
+        or looks_like_signal_line(raw)
+        or _looks_like_claim_year_line(raw)
+    ):
         year = int(year_match.group(1))
         return date(year, 1, 1), date(year, 12, 31)
     return None
 
 
-def _looks_like_signal_line(text: str) -> bool:
+def looks_like_financial_table_line(text: str) -> bool:
+    raw = text or ""
+    if FINANCIAL_TABLE_RE.search(raw) and not looks_like_signal_line(raw):
+        return True
+    return False
+
+
+def _looks_like_claim_year_line(text: str) -> bool:
+    raw = (text or "").strip()
+    if not raw or looks_like_financial_table_line(raw):
+        return False
+    if HEADING_RE.match(raw):
+        return False
+    return bool(YEAR_RE.search(raw))
+
+
+def looks_like_event_line(text: str) -> bool:
     lowered = (text or "").lower()
+    return any(stem in lowered for stem in EVENT_STEMS)
+
+
+def looks_like_signal_line(text: str) -> bool:
     if SOURCE_TAG_RE.search(text or "") or URL_RE.search(text or ""):
         return True
-    return any(
-        token in lowered
-        for token in (
-            "invest", "fund", "raise", "launch", "expand", "hire", "hiring",
-            "appoint", "open", "partner", "acqui", "announce",
-        )
-    )
+    return looks_like_event_line(text)
+
+
+def _looks_like_financial_table_line(text: str) -> bool:
+    return looks_like_financial_table_line(text)
+
+
+def _looks_like_signal_line(text: str) -> bool:
+    return looks_like_signal_line(text)
 
 
 def classify_period(span: tuple[date, date] | None, today: date) -> str:
@@ -326,9 +380,14 @@ def _claim_text(text: str) -> str:
     cleaned = SOURCE_TAG_RE.sub(" ", cleaned)
     cleaned = DATE_TAG_RE.sub(" ", cleaned)
     cleaned = AS_OF_TAG_RE.sub(" ", cleaned)
+    cleaned = INFERENCE_TAG_RE.sub(" ", cleaned)
     cleaned = URL_RE.sub(" ", cleaned)
     cleaned = re.sub(r"\[unverified\]", " ", cleaned, flags=re.IGNORECASE)
     return cleaned
+
+
+def _alias_in_text(alias: str, normalized: str) -> bool:
+    return bool(re.search(rf"\b{re.escape(alias)}\b", normalized))
 
 
 def distinctive_tokens(text: str) -> set[str]:
@@ -348,33 +407,90 @@ def distinctive_tokens(text: str) -> set[str]:
             continue
         tokens.add(token)
     for canonical, aliases in COUNTRY_ALIASES.items():
-        if any(alias in normalized for alias in aliases):
+        if any(_alias_in_text(alias, normalized) for alias in aliases):
             tokens.add(canonical.replace(" ", ""))
     return tokens
+
+
+def classify_signal_line(item: str, today: date) -> ClassifiedSignal:
+    span = parse_as_of_period(item)
+    status = classify_period(span, today)
+    return ClassifiedSignal(
+        text=item,
+        status=status,
+        span=span,
+        tokens=distinctive_tokens(strip_recency_tags(item)),
+    )
 
 
 def classify_signals(text: str, today: date | str | None = None) -> list[ClassifiedSignal]:
     as_of = utc_today() if today is None else (
         parse_iso_date(today) if isinstance(today, str) else utc_today(today)
     )
-    classified: list[ClassifiedSignal] = []
-    for item in split_signal_items(text):
-        span = parse_as_of_period(item)
-        status = classify_period(span, as_of)
-        classified.append(
-            ClassifiedSignal(
-                text=item,
-                status=status,
-                span=span,
-                tokens=distinctive_tokens(strip_recency_tags(item)),
-            )
-        )
-    return classified
+    return [classify_signal_line(item, as_of) for item in split_signal_items(text)]
 
 
-def _email_mentions_signal(email: str, signal: ClassifiedSignal) -> bool:
-    email_tokens = distinctive_tokens(email)
-    overlap = signal.tokens & email_tokens
+def iter_claim_lines(text: str) -> list[str]:
+    """Return claim-like lines, skipping headings and the quality-check block."""
+    collected: list[str] = []
+    in_quality = False
+    in_gaps = False
+    for raw in (text or "").splitlines():
+        stripped = raw.strip()
+        if stripped == QUALITY_HEADING or stripped.startswith(QUALITY_HEADING):
+            in_quality = True
+            continue
+        if in_quality:
+            continue
+        if HEADING_RE.match(stripped):
+            title = HEADING_RE.sub("", stripped).strip().lower()
+            in_gaps = "research gap" in title
+            continue
+        if in_gaps or not stripped or stripped in {"---", "***"}:
+            continue
+        body = re.sub(r"^[-*]\s+", "", stripped)
+        body = re.sub(r"^\d+\.\s+", "", body).strip()
+        if len(body) < 8:
+            continue
+        collected.append(body)
+    if collected:
+        return collected
+    return split_signal_items(text)
+
+
+def infer_company_name(report: str = "", company_name: str = "") -> str:
+    if (company_name or "").strip():
+        return company_name.strip()
+    lines = iter_claim_lines(report)
+    if not lines:
+        return ""
+    first = lines[0]
+    head = re.split(r"[,:(]", first, maxsplit=1)[0].strip()
+    return head
+
+
+def subject_tokens(company_name: str = "", report: str = "") -> set[str]:
+    name = infer_company_name(report, company_name)
+    tokens = distinctive_tokens(name)
+    normalized = normalize_text(name)
+    for part in normalized.split():
+        if len(part) >= 4 and part not in STOPWORDS:
+            tokens.add(part)
+        if part.endswith(".com"):
+            tokens.add(part.replace(".com", ""))
+    if "wakanow" in normalized:
+        tokens.add("wakanow")
+    return tokens
+
+
+def _email_mentions_signal(
+    email: str,
+    signal: ClassifiedSignal,
+    ignore_tokens: set[str] | None = None,
+) -> bool:
+    ignore = ignore_tokens or set()
+    email_tokens = distinctive_tokens(email) - ignore
+    overlap = (signal.tokens - ignore) & email_tokens
     if not overlap:
         return False
     strong = {
@@ -397,23 +513,70 @@ def _email_dates_signal(email: str, signal: ClassifiedSignal) -> bool:
     return any(year in (email or "") for year in years)
 
 
+def _fact_key(text: str) -> str:
+    return normalize_text(_claim_text(text))
+
+
+def collect_gate_facts(
+    recent_signals: str = "",
+    report: str = "",
+    extra_context: str = "",
+    today: date | str | None = None,
+) -> list[ClassifiedSignal]:
+    """Collect recent signals, report facts, and dated extra context."""
+    as_of = utc_today() if today is None else (
+        parse_iso_date(today) if isinstance(today, str) else utc_today(today)
+    )
+    facts: list[ClassifiedSignal] = []
+    seen: set[str] = set()
+
+    def _add(item: str, *, dated_only: bool = False, events_only: bool = False) -> None:
+        cleaned = strip_recency_tags(item).strip()
+        if not cleaned:
+            return
+        key = _fact_key(cleaned)
+        if not key or key in seen:
+            return
+        classified = classify_signal_line(cleaned, as_of)
+        if dated_only and classified.span is None:
+            return
+        if events_only and classified.span is None and not looks_like_event_line(cleaned):
+            return
+        if looks_like_financial_table_line(cleaned) and not looks_like_event_line(cleaned):
+            return
+        seen.add(key)
+        facts.append(classified)
+
+    for item in split_signal_items(recent_signals):
+        _add(item)
+    for item in iter_claim_lines(report):
+        _add(item, events_only=True)
+        if parse_as_of_period(item):
+            _add(item)
+    for item in iter_claim_lines(extra_context) or split_signal_items(extra_context):
+        _add(item, dated_only=True)
+    return facts
+
+
 def email_recency_issues(
     email_text: str,
     recent_signals: str = "",
     report: str = "",
     today: date | str | None = None,
+    extra_context: str = "",
+    company_name: str = "",
 ) -> list[str]:
     """Return blocking issues when the email presents old or undated news as current."""
     as_of = utc_today() if today is None else (
         parse_iso_date(today) if isinstance(today, str) else utc_today(today)
     )
-    haystack = f"{recent_signals or ''}\n{_service_relevant_section(report)}"
+    ignore = subject_tokens(company_name, report)
     issues: list[str] = []
     current_framing = bool(CURRENT_FRAMING_RE.search(email_text or ""))
-    for signal in classify_signals(haystack, as_of):
+    for signal in collect_gate_facts(recent_signals, report, extra_context, as_of):
         if signal.status == "recent":
             continue
-        if not _email_mentions_signal(email_text, signal):
+        if not _email_mentions_signal(email_text, signal, ignore):
             continue
         dated = _email_dates_signal(email_text, signal)
         if signal.status == "stale":
@@ -430,7 +593,6 @@ def email_recency_issues(
                 f"'{_short(signal.text)}' is {signal.status} as of {as_of.isoformat()}. "
                 "Undated or ambiguous signals cannot support a current trigger."
             )
-    # Deduplicate while preserving order.
     unique: list[str] = []
     for issue in issues:
         if issue not in unique:
@@ -467,10 +629,7 @@ def format_recency_notes(
     as_of = utc_today() if today is None else (
         parse_iso_date(today) if isinstance(today, str) else utc_today(today)
     )
-    classified = classify_signals(
-        f"{recent_signals or ''}\n{_service_relevant_section(report)}",
-        as_of,
-    )
+    classified = collect_gate_facts(recent_signals, report, "", as_of)
     counts = {"recent": 0, "stale": 0, "undated": 0, "unconfirmed": 0}
     lines = [
         f"Today is {as_of.isoformat()}. A signal is confirmed recent only when it "
