@@ -16,6 +16,7 @@ from leads_analyzer.paths import output_dir
 from leads_analyzer.pipeline_logic import (
     MAX_EMAIL_ITERATIONS,
     email_passes,
+    email_body_word_count,
     email_quality_key,
     extract_research_report,
     format_cost_summary,
@@ -357,6 +358,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "headline_service": self.state.headline_service,
             "lead_with_pitch": self.state.lead_with_pitch,
             "messaging_angle": self.state.messaging_angle,
+            "pains_to_defer": self.state.pains_to_defer or "None.",
+            "services_to_avoid": self.state.services_to_avoid or "None.",
             "notes": self.state.notes,
             "sender_name": self.state.sender_name,
             "sender_title": self.state.sender_title,
@@ -389,6 +392,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "strategic_pain_points": self.state.strategic_pain_points,
             "headline_service": self.state.headline_service,
             "lead_with_pitch": self.state.lead_with_pitch,
+            "pains_to_defer": self.state.pains_to_defer or "None.",
+            "services_to_avoid": self.state.services_to_avoid or "None.",
         }
 
     def _apply_draft(self, email, validation, iteration: int, passed: bool) -> None:
@@ -429,6 +434,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             email = draft_result.pydantic
             if email is None:
                 raise RuntimeError("Email drafter crew did not return a structured OutreachEmail.")
+            email.word_count = email_body_word_count(
+                email.body,
+                (self.state.sender_name, self.state.sender_title, self.state.sender_company),
+            )
 
             print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — validating...")
             validation_result = EmailValidatorCrew().crew().kickoff(

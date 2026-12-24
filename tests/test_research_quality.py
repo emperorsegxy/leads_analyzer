@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 
 from leads_analyzer.flows.leads_flow import LeadsAnalyzerFlow
@@ -466,4 +467,100 @@ def test_unconfirmed_contact_title_still_flags_the_other_person():
     rendered = " ".join(item.research_value for item in conflicts)
     assert "Adenike Macaulay" in rendered
     assert conflicts
+
+
+PAYSTACK_LEAD = {
+    "company_name": "Paystack",
+    "contact_name": "Shola Akinlade",
+    "contact_title": "Co-founder & CEO",
+    "employee_count": "250-300",
+    "location": "Lagos, Nigeria",
+    "industry": "Fintech / Payments",
+}
+
+PAYSTACK_REPORT = """```markdown
+# Paystack Company Intelligence Report
+
+## 1. Company Overview
+- **Full Legal Name:** Paystack Technology Limited [source: unverified]
+- **Headquarters Location:** Lagos, Nigeria [source: unverified]
+- **Employee Count Range:** 250-300 [source: unverified]
+
+## 5. Products & Services
+- Description: SaaS payment infrastructure [source: verified as part of product offerings].
+
+## 8. Service-Relevant Signals
+- **20 Jan 2026:** Holding-company restructure under The Stack Group [source: https://techcabal.com/2026/01/20/paystack-restructure-tsg/] [date: 2026-01-20]
+-
+
+## 9. Lead vs Research Conflicts
+1. **Employee Count:**
+   - Lead Input: 250-300 employees
+   - Research: 209 employees as of January 2026 [source: https://www.semafor.com/article/01/20/2026/paystack — 20 Jan 2026].
+```
+"""
+
+
+def test_sourced_headcount_elsewhere_in_report_conflicts_with_lead():
+    result = review_research(PAYSTACK_REPORT, lead=PAYSTACK_LEAD, today="2026-12-24")
+    employee = [c for c in result.conflicts if c.field == "employee_count"]
+    assert len(employee) == 1
+    assert "209 employees" in employee[0].research_value
+    assert "semafor.com" in employee[0].research_value
+    assert "none detected" not in result.fact_conflicts.split("\n")[0]
+
+
+def test_matching_sourced_headcount_is_not_a_conflict():
+    report = (
+        "## Company Overview\n"
+        "- Paystack has about 280 employees [source: https://example.com/team]\n"
+    )
+    conflicts = detect_lead_research_conflicts(PAYSTACK_LEAD, report)
+    assert not [c for c in conflicts if c.field == "employee_count"]
+
+
+def test_placeholder_sources_are_treated_as_unverified():
+    result = review_research(PAYSTACK_REPORT, lead=PAYSTACK_LEAD, today="2026-12-24")
+    assert "unverified" not in [s.lower() for s in result.sources]
+    assert not any(s.lower().startswith("verified") for s in result.sources)
+    assert "[source: unverified]" not in result.report
+    assert "- **Employee Count Range:** 250-300 [unverified]" in result.report
+    assert any("Employee Count Range" in claim for claim in result.unverified_claims)
+
+
+def test_sources_list_one_entry_per_url():
+    result = review_research(PAYSTACK_REPORT, lead=PAYSTACK_LEAD, today="2026-12-24")
+    semafor = [s for s in result.sources if "semafor.com" in s]
+    assert semafor == ["https://www.semafor.com/article/01/20/2026/paystack"]
+
+
+def test_report_has_no_code_fence_blank_bullets_or_orphan_tag_lines():
+    result = review_research(PAYSTACK_REPORT, lead=PAYSTACK_LEAD, today="2026-12-24")
+    lines = result.report.split("## Research Quality Checks", 1)[0].splitlines()
+    assert not [line for line in lines if line.strip().startswith("```")]
+    assert not [line for line in lines if line.strip() in {"-", "*"}]
+    assert not [line for line in lines if re.match(r"^\s*-\s*\[(?:date|as-of):", line)]
+    signal = [line for line in lines if "Holding-company restructure" in line]
+    assert len(signal) == 1
+    assert "[date: 2026-01-20]" in signal[0]
+    assert "[recent:" in signal[0]
+
+
+def test_orphan_tag_lines_are_dropped_but_source_list_entries_stay():
+    report = (
+        "## Service-Relevant Signals\n"
+        "- [date: 2026-01-20] [unverified] [recent: dated 2026-01-20 to 2026-01-20]\n"
+        "## Sources\n"
+        "- [source: https://en.wikipedia.org/wiki/Paystack]\n"
+    )
+    result = review_research(report, today="2026-12-24")
+    body = result.report.split("## Research Quality Checks", 1)[0]
+    assert "[date: 2026-01-20]" not in body
+    assert "- [source: https://en.wikipedia.org/wiki/Paystack]" in body
+
+
+def test_paystack_shaped_report_is_stable_when_reviewed_twice():
+    once = review_research(PAYSTACK_REPORT, lead=PAYSTACK_LEAD, today="2026-12-24")
+    twice = review_research(once.report, lead=PAYSTACK_LEAD, today="2026-12-24")
+    assert twice.report == once.report
 
