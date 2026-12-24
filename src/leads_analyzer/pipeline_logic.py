@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -43,6 +44,35 @@ SOFT_EMAIL_CRITERIA = (
     "kind",
 )
 ALL_EMAIL_CRITERIA = BLOCKING_EMAIL_CRITERIA + SOFT_EMAIL_CRITERIA
+
+
+GREETING_RE = re.compile(
+    r"^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b.{0,40}[,!:]?$",
+    re.IGNORECASE,
+)
+CLOSER_RE = re.compile(
+    r"^(?:best|thanks|thank you|regards|kind regards|best regards|warm regards|"
+    r"cheers|sincerely)\b.{0,20}$",
+    re.IGNORECASE,
+)
+
+
+def email_body_word_count(body: str, sign_off: Iterable[str] = ()) -> int:
+    """Words in the email body, excluding the greeting and the sign-off block."""
+    lines = [line.strip() for line in (body or "").strip().splitlines() if line.strip()]
+    if lines and GREETING_RE.match(lines[0]):
+        lines = lines[1:]
+    parts = [part.strip().lower() for part in sign_off if part and part.strip()]
+    while lines:
+        last = lines[-1]
+        leftover = last.lower()
+        for part in parts:
+            leftover = leftover.replace(part, " ")
+        if CLOSER_RE.match(last) or not re.search(r"\w", leftover):
+            lines.pop()
+            continue
+        break
+    return sum(1 for token in " ".join(lines).split() if re.search(r"\w", token))
 
 
 def criterion_score(criterion: Any) -> int:

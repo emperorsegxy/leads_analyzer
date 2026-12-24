@@ -23,6 +23,7 @@ from leads_analyzer.crews.qualification_crew.qualification_crew import (
 from leads_analyzer.flows.leads_flow import LeadsAnalyzerFlow
 from leads_analyzer.pipeline_logic import (
     MAX_EMAIL_ITERATIONS,
+    email_body_word_count,
     email_passes,
     email_quality_key,
     extract_research_report,
@@ -383,6 +384,56 @@ def test_drafter_and_validator_see_tagged_pain_lists():
         validator_placeholders.update(_placeholders(section))
     missing_validator = validator_placeholders - set(validator_inputs)
     assert missing_validator == set()
+
+
+def test_drafter_and_validator_see_topics_to_leave_out():
+    flow = LeadsAnalyzerFlow()
+    flow.state.pains_to_defer = "- CBN card concentration cap: no matching service"
+    flow.state.services_to_avoid = "- Competitor Radar™"
+    email = SimpleNamespace(subject_line="Subject", body="Body", word_count=160)
+
+    for inputs in (
+        flow._email_drafter_inputs("", [], []),
+        flow._email_validator_inputs(email, 1),
+    ):
+        assert inputs["pains_to_defer"] == flow.state.pains_to_defer
+        assert inputs["services_to_avoid"] == flow.state.services_to_avoid
+
+    drafter_tasks = _crew_yaml("email_drafter_crew", "tasks.yaml")
+    validator_tasks = _crew_yaml("email_validator_crew", "tasks.yaml")
+    for task in drafter_tasks.values():
+        assert "{pains_to_defer}" in task["description"]
+    for task in validator_tasks.values():
+        assert "{pains_to_defer}" in task["description"]
+    assert "{services_to_avoid}" in drafter_tasks["email_draft_task"]["description"]
+    assert "{services_to_avoid}" in validator_tasks["criteria_check_task"]["description"]
+
+
+def test_word_count_excludes_greeting_and_sign_off():
+    body = (
+        "Hi Shola,\n\n"
+        "One two three four five.\n\n"
+        "Six seven — eight nine ten?\n\n"
+        "Hakeem Sadiku\n"
+        "3GS Network"
+    )
+    assert email_body_word_count(body, ("Hakeem Sadiku", "", "3GS Network")) == 10
+
+
+def test_word_count_drops_closer_and_combined_signature_line():
+    body = "Dear Adebayo,\n\nOne two three.\n\nBest,\nHakeem Sadiku, Founder, 3GS Network"
+    assert email_body_word_count(body, ("Hakeem Sadiku", "Founder", "3GS Network")) == 3
+
+
+def test_word_count_keeps_body_lines_that_mention_the_sender_company():
+    body = "Hi Shola,\n\nAt 3GS Network we map handoffs.\n\nHakeem Sadiku"
+    assert email_body_word_count(body, ("Hakeem Sadiku", "", "3GS Network")) == 6
+
+
+def test_drafter_urgency_rule_is_not_tied_to_a_previous_lead():
+    text = str(_crew_yaml("email_drafter_crew", "tasks.yaml")["email_draft_task"])
+    assert "three markets simultaneously" not in text
+    assert "lending products in Ghana" not in text
 
 
 def _placeholders(value) -> set[str]:

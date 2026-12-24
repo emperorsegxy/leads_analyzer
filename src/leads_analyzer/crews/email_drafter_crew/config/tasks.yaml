@@ -38,6 +38,22 @@ hook_research_task:
     2023 expansion plan as if it were happening now. If you mention a
     historical event, date it explicitly and do not frame it as current.
 
+    TOPICS TO LEAVE OUT
+    Earlier analysis decided not to raise these with {contact_name},
+    because we have no service for them:
+    {pains_to_defer}
+    Do not use any of these as a hook, as the reason the email is
+    timely, or as background. Being true and recent is not enough.
+
+    THE HOOK MUST LEAD TO THE PITCH
+    We are leading with {headline_service} to address: {lead_pain}
+    A hook is only usable if a reader would see, without being told,
+    why it raises that exact problem. Test each candidate: "Because
+    [hook], [lead pain] matters more right now." If that sentence
+    needs a leap the reader would not make, reject the hook, however
+    newsworthy it is. A real event that has nothing to do with the
+    pitch makes the email read as a bait-and-switch.
+
     WHAT MAKES A GOOD HOOK
     Good: a specific recent event (launch, expansion, funding, hire,
     regulatory move, partnership) that signals something about where
@@ -49,9 +65,11 @@ hook_research_task:
     Anything that could apply to any company. Anything that requires
     us to have been watching them for months to know.
 
-    Produce three hook candidates, ranked by specificity and relevance.
-    For each, name the source signal (what observation is it based on?)
-    and explain in one sentence why it would land with this contact.
+    Produce three hook candidates, ranked by how directly they lead to
+    the lead pain, then by specificity. For each, name the source signal
+    (what observation is it based on?), write the "Because [hook],
+    [lead pain] matters more right now" sentence, and explain in one
+    sentence why it would land with this contact.
     Then mark your top pick and explain why it wins over the others.
 
     If none of the signals in the lead context support a genuinely
@@ -60,14 +78,17 @@ hook_research_task:
     Three hook candidates in ranked order:
     1. [RECOMMENDED] Hook text (1-2 sentences max)
        Source: what signal this is based on
+       Link to pitch: "Because [hook], [lead pain] matters more right now."
        Why it lands: one sentence
 
     2. Hook text
        Source: signal
+       Link to pitch: one sentence
        Why it lands: one sentence
 
     3. Hook text
        Source: signal
+       Link to pitch: one sentence
        Why it lands: one sentence
 
     Recommended hook: #X — one sentence on why it beats the others.
@@ -172,12 +193,26 @@ email_draft_task:
       the problem.
 
     - Include an urgency signal — why is this worth addressing NOW
-      versus six months from now? Root it in their current situation:
-      they are mid-expansion across three markets simultaneously; the
-      longer teams build in silos, the harder the re-alignment becomes;
-      the market window for lending products in Ghana is real and narrow.
-      Do NOT say "especially crucial" or "at a critical time" — show
-      why it is urgent, do not tell them it is.
+      versus six months from now? Root it in the lead pain itself: a
+      sourced, recent event that makes {lead_pain} more costly, or the
+      way that problem compounds the longer it is left. Do NOT say
+      "especially crucial" or "at a critical time" — show why it is
+      urgent, do not tell them it is.
+
+    - Stay on one story. The hook, the pain, the urgency and the service
+      must be about the same problem. Never borrow a deadline, regulation,
+      or news item from a different problem to make the email feel urgent.
+      If the only dated deadline you have belongs to another topic, leave
+      it out and use the softer, honest timing of the lead pain instead.
+
+    - TOPICS TO LEAVE OUT. Earlier analysis decided not to raise these,
+      because we have no service for them. Do not mention them anywhere
+      in the email, including as the hook or the urgency:
+      {pains_to_defer}
+      Do not pitch any of these services either:
+      {services_to_avoid}
+      This holds on rewrites too: if the validator rejects a draft, fix
+      the rejected claim; do not reach for one of these topics instead.
 
     - Show a credible hint of how you solve it — one sentence that
       implies a specific mechanism, not a generic "we help companies like
@@ -281,6 +316,17 @@ email_review_task:
     OPENING CHECK
     Could this opening line appear in any cold email, or is it specific
     to this person and this moment? If generic → flag and rewrite.
+
+    STORY CHECK
+    We are leading with {headline_service} to address: {lead_pain}
+    Read the opening, then the pitch. Would the reader see why the
+    opening raises that exact problem, without being told? If the hook
+    or the urgency is a true fact about a different problem (a borrowed
+    deadline or regulation), rewrite it around the lead pain.
+    These topics were deliberately left out and must not appear:
+    {pains_to_defer}
+    If one appears → remove it and rebuild the sentence around the lead
+    pain.
 
     SPECIFICITY CHECK
     Does the email name a concrete pain point and its real-world

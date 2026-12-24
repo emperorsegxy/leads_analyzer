@@ -18,6 +18,7 @@ from datetime import date
 from typing import Any, Mapping
 
 from leads_analyzer.signal_recency import (
+    annotate_signal_line,
     annotate_signals,
     format_recency_notes,
     looks_like_event_line,
@@ -33,6 +34,16 @@ URL_RE = re.compile(r"https?://[^\s\]\)>\"']+", re.IGNORECASE)
 SOURCE_TAG_RE = re.compile(r"\[source:\s*([^\]]+)\]", re.IGNORECASE)
 UNVERIFIED_TAG_RE = re.compile(r"\[unverified(?::[^\]]*)?\]", re.IGNORECASE)
 INFERENCE_TAG_RE = re.compile(r"\[inference(?::[^\]]*)?\]", re.IGNORECASE)
+PLACEHOLDER_SOURCE_RE = re.compile(
+    r"\[source:\s*(?:unverified|unconfirmed|unknown|none|n/?a|tbd|"
+    r"not (?:publicly )?(?:available|found|disclosed)|"
+    r"verified(?:\s+as\b[^\]]*)?|internal[^\]]*|"
+    r"lead[ -]?(?:input|supplied)[^\]]*)\s*\]",
+    re.IGNORECASE,
+)
+CODE_FENCE_RE = re.compile(r"^\s*```[\w-]*\s*(?:\[[^\]]*\]\s*)*$")
+EMPTY_BULLET_RE = re.compile(r"^\s*(?:[-*]|\d+\.)\s*$")
+TAG_ONLY_LINE_RE = re.compile(r"^\s*(?:[-*]|\d+\.)?\s*(?:\[[^\]]*\]\s*)+$")
 NAMED_SOURCE_RE = re.compile(
     r"\b(?:according to|cited (?:by|in|from)|reported by|per)\s+([A-Z][\w.&'’\- ]{1,60})",
 )
@@ -203,20 +214,45 @@ def extract_urls(text: str) -> list[str]:
 
 
 def extract_source_labels(text: str) -> list[str]:
+    """Distinct sources: one entry per URL, plus named sources without a URL."""
     labels: list[str] = []
-    for match in SOURCE_TAG_RE.findall(text or ""):
+    text = PLACEHOLDER_SOURCE_RE.sub("", text or "")
+    for match in SOURCE_TAG_RE.findall(text):
         label = match.strip()
-        if label and label not in labels:
-            labels.append(label)
-    for url in extract_urls(text or ""):
+        urls = extract_urls(label)
+        candidates = urls or ([label] if label else [])
+        for candidate in candidates:
+            if candidate not in labels:
+                labels.append(candidate)
+    for url in extract_urls(text):
         if url not in labels:
             labels.append(url)
     return labels
 
 
+def normalize_report_markup(report: str) -> str:
+    """Undo LLM formatting that would otherwise read as claims or sources.
+
+    - drops code-fence lines wrapping the report
+    - turns placeholder sources such as [source: unverified] into [unverified]
+    - drops bullets with no text, or with only date/status tags and no source
+    """
+    out: list[str] = []
+    for line in (report or "").splitlines():
+        if CODE_FENCE_RE.match(line) or EMPTY_BULLET_RE.match(line):
+            continue
+        if TAG_ONLY_LINE_RE.match(line) and not line_has_source(line):
+            continue
+        line = PLACEHOLDER_SOURCE_RE.sub("[unverified]", line)
+        line = re.sub(r"(\[unverified\])(\s*\[unverified\])+", r"\1", line, flags=re.IGNORECASE)
+        out.append(line)
+    return "\n".join(out).rstrip() + ("\n" if report else "")
+
+
 def line_has_source(line: str) -> bool:
     if not line:
         return False
+    line = PLACEHOLDER_SOURCE_RE.sub("", line)
     if SOURCE_TAG_RE.search(line) or URL_RE.search(line):
         return True
     if NAMED_SOURCE_RE.search(line):
@@ -471,6 +507,31 @@ def extract_research_employee_text(report: str) -> str:
     return match.group(0).strip() if match else f"{span[0]}-{span[1]}"
 
 
+HEADCOUNT_WORD_RE = re.compile(r"\b(?:employees?|staff|headcount|workforce)\b", re.IGNORECASE)
+LEAD_ECHO_RE = re.compile(r"\blead[ -]?(?:input|supplied|value)\b", re.IGNORECASE)
+
+
+def sourced_employee_claims(report: str) -> list[tuple[str, tuple[int, int]]]:
+    """Headcount figures on sourced report lines, ignoring echoes of the lead input."""
+    claims: list[tuple[str, tuple[int, int]]] = []
+    for line in _strip_quality_block(report).splitlines():
+        if not HEADCOUNT_WORD_RE.search(line) or LEAD_ECHO_RE.search(line):
+            continue
+        if not line_has_source(line) or line_is_unverified(line):
+            continue
+        claim = URL_RE.sub(" ", SOURCE_TAG_RE.sub(" ", line))
+        claim = re.sub(r"\[[^\]]*\]", " ", claim)
+        span = parse_employee_span(claim)
+        if not span:
+            continue
+        match = EMPLOYEE_RANGE_RE.search(claim) or EMPLOYEE_POINT_RE.search(claim)
+        figure = match.group(0).strip() if match else f"{span[0]}-{span[1]}"
+        sources = extract_source_labels(line)
+        label = f"{figure} (per {sources[0]})" if sources else figure
+        claims.append((label, span))
+    return claims
+
+
 def extract_research_revenue_text(report: str) -> str:
     revenue = _section_text(report, ("revenue",))
     return revenue.strip() or ""
@@ -705,15 +766,22 @@ def detect_lead_research_conflicts(
     research_employees = extract_research_employee_text(report)
     lead_span = parse_employee_span(lead_employees)
     research_span = parse_employee_span(research_employees) or parse_employee_span(report)
-    if lead_span and research_span and employee_spans_conflict(lead_span, research_span):
-        conflicts.append(
-            FactConflict(
-                field="employee_count",
-                label="Employee count",
-                lead_value=lead_employees,
-                research_value=research_employees or f"{research_span[0]}-{research_span[1]}",
-            )
+    candidates = sourced_employee_claims(report)
+    if research_span:
+        candidates.append(
+            (research_employees or f"{research_span[0]}-{research_span[1]}", research_span)
         )
+    for research_value, span in candidates:
+        if lead_span and employee_spans_conflict(lead_span, span):
+            conflicts.append(
+                FactConflict(
+                    field="employee_count",
+                    label="Employee count",
+                    lead_value=lead_employees,
+                    research_value=research_value,
+                )
+            )
+            break
 
     lead_revenue = data.get("annual_revenue", "").strip()
     research_revenue = extract_research_revenue_text(report)
@@ -897,16 +965,20 @@ def annotate_service_relevant_signals(report: str, today: str | date | None = No
         if in_quality or not in_signals or not _looks_like_claim(line):
             out.append(line)
             continue
-        prefix = ""
-        body = line
-        bullet = re.match(r"^(\s*[-*]\s+)", line)
-        if bullet:
-            prefix = bullet.group(1)
-            body = line[bullet.end():]
-        annotated = annotate_signals(body, as_of)
-        annotated = annotated.lstrip("- ").strip()
-        out.append(f"{prefix}{annotated}")
+        out.append(_annotate_report_line(line, as_of))
     return "\n".join(out).rstrip() + ("\n" if report else "")
+
+
+def _annotate_report_line(line: str, as_of: date) -> str:
+    """Date-tag one report line in place, keeping it a single line."""
+    prefix = ""
+    body = line
+    bullet = re.match(r"^(\s*(?:[-*]|\d+\.)\s+)", line)
+    if bullet:
+        prefix = bullet.group(1)
+        body = line[bullet.end():]
+    annotated = annotate_signal_line(body.strip(), as_of)
+    return f"{prefix}{annotated}" if annotated else line
 
 
 def annotate_dated_event_lines(report: str, today: str | date | None = None) -> str:
@@ -937,15 +1009,7 @@ def annotate_dated_event_lines(report: str, today: str | date | None = None) -> 
         if not parse_as_of_period(line) or not looks_like_event_line(line):
             out.append(line)
             continue
-        prefix = ""
-        body = line
-        bullet = re.match(r"^(\s*[-*]\s+)", line)
-        if bullet:
-            prefix = bullet.group(1)
-            body = line[bullet.end():]
-        annotated = annotate_signals(body, as_of)
-        annotated = annotated.lstrip("- ").strip()
-        out.append(f"{prefix}{annotated}")
+        out.append(_annotate_report_line(line, as_of))
     return "\n".join(out).rstrip() + ("\n" if report else "")
 
 
@@ -957,7 +1021,7 @@ def review_research(
 ) -> ResearchQualityResult:
     """Annotate a research report so later stages can see source quality."""
     as_of = _as_of_date(today)
-    cleaned = _strip_quality_block(report)
+    cleaned = normalize_report_markup(_strip_quality_block(report))
     marked, _ = mark_unsourced_claims(cleaned)
     labelled, inferences = label_inferences(marked)
     labelled = annotate_service_relevant_signals(labelled, as_of)

@@ -12,7 +12,8 @@ criteria_check_task:
 
     {email_body}
     ---
-    WORD COUNT: {word_count}
+    WORD COUNT: {word_count} (counted by code: body only, excluding the
+    greeting line and the sign-off. Use this number; do not recount.)
 
     CONTACT: {contact_name}, {contact_title} at {company_name}
 
@@ -25,6 +26,12 @@ criteria_check_task:
     - Pitch: {lead_with_pitch}
     - Recent signals: {recent_signals}
     - Buyer context: {buyer_context}
+
+    TOPICS DELIBERATELY LEFT OUT (no matching service; must not appear
+    in the email, even as the hook or the reason it is timely):
+    {pains_to_defer}
+    Services not to pitch:
+    {services_to_avoid}
 
     Each operational and strategic pain carries an evidence tag
     ([evidence: observed — <signal>] or [evidence: inferred — <reasoning>])
@@ -106,13 +113,23 @@ criteria_check_task:
     match the lead context, and specify the fix.
 
     2. BRIEF
-    Count the body words. The body must be 150–200 words.
+    Use the WORD COUNT above. The body must be 150–200 words.
     Pass: 150–200 words and no sentence is filler.
     Fail: under 150, over 200, or padded with sentences that add no meaning.
 
     3. ON BUSINESS
-    Pass: one clear purpose and one clear ask.
-    Fail: vague purpose, multiple asks, or relevance is assumed.
+    The email must tell one story: the opening, the pain, the reason it
+    is timely and the offer are all about {lead_pain}, which
+    {headline_service} addresses. Test it with: "Because [opening],
+    [lead pain] matters more right now." A true, sourced fact can still
+    fail here if it is about a different problem.
+    Pass: one clear purpose, one clear ask, and a reader would see
+    without being told why the opening leads to the offer.
+    Fail: vague purpose, multiple asks, relevance is assumed, the
+    opening or urgency is about a different problem than the offer
+    (for example a regulatory deadline used to introduce an unrelated
+    commercial pitch), or the email mentions any topic listed under
+    TOPICS DELIBERATELY LEFT OUT. Quote the sentence and name the gap.
 
     4. SPECIFIC
     Pass: at least one concrete pain and a real-world consequence the
@@ -131,8 +148,10 @@ criteria_check_task:
     Pass: the email ties the pain to a current, evidenced situation
     dated against {today}.
     Fail: no time context, urgency is invented ("act now", "limited
-    spots", fake deadlines), or the only timing hook is stale or
-    undated news presented as current. Do not fail an email merely for
+    spots", fake deadlines), the only timing hook is stale or
+    undated news presented as current, or the urgency is borrowed from
+    a different problem (a real deadline that does not make {lead_pain}
+    more pressing, or a topic listed under TOPICS DELIBERATELY LEFT OUT). Do not fail an email merely for
     mentioning a real, sourced, dated time context from the last 12
     months.
 
@@ -247,6 +266,14 @@ validation_verdict_task:
     - Operational pain points: {operational_pain_points}
     - Strategic pain points: {strategic_pain_points}
     - Headline service: {headline_service}
+
+    TOPICS DELIBERATELY LEFT OUT:
+    {pains_to_defer}
+    ON BUSINESS fails if the opening or urgency is about a different
+    problem than the offer, or if any of these topics appears. When
+    writing rewrite instructions for that failure, tell the drafter to
+    rebuild the opening around the lead pain. Never suggest one of
+    these topics as a replacement hook.
 
     RESEARCH REPORT:
     {research_report}
