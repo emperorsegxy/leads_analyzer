@@ -17,6 +17,12 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Mapping
 
+from leads_analyzer.company_identity import (
+    NOT_THIS_COMPANY_TAG,
+    claim_is_about_company,
+    lead_identity,
+    line_is_not_this_company,
+)
 from leads_analyzer.signal_recency import (
     annotate_signal_line,
     annotate_signals,
@@ -24,6 +30,7 @@ from leads_analyzer.signal_recency import (
     looks_like_event_line,
     looks_like_financial_table_line,
     parse_as_of_period,
+    split_signal_items,
     today_iso,
     utc_today,
 )
@@ -76,6 +83,8 @@ INFERENCE_PHRASES = (
     r"\blikely (?:means|indicates|needs)\b",
     r"\binferred\b",
     r"\bprobably\b",
+    r"\bindicates\b",
+    r"\bpotential (?:growth|expansion)\b",
 )
 INFERENCE_RE = re.compile("|".join(INFERENCE_PHRASES), re.IGNORECASE)
 
@@ -97,7 +106,8 @@ SKIP_LINE_RE = re.compile(
 )
 GAP_HINT_RE = re.compile(
     r"could not be confirmed|not (?:publicly )?available|no audited|"
-    r"no (?:independent|reliable)|research gap|unconfirmed",
+    r"no (?:independent|reliable)|research gap|unconfirmed|"
+    r"\bnot found\b|revenue is unknown",
     re.IGNORECASE,
 )
 
@@ -186,6 +196,7 @@ class ResearchQualityResult:
     unverified_claims: list[str] = field(default_factory=list)
     inferences: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
+    identity_rejections: list[str] = field(default_factory=list)
     recency_notes: str = ""
     today: str = ""
 
@@ -199,8 +210,12 @@ def _as_mapping(lead: Any) -> dict[str, str]:
     for key, _label in LEAD_FIELDS:
         data[key] = str(getattr(lead, key, "") or "")
     data["company_name"] = str(getattr(lead, "company_name", "") or "")
+    data["company_website"] = str(
+        getattr(lead, "company_website", "") or getattr(lead, "website", "") or ""
+    )
     data["contact_name"] = str(getattr(lead, "contact_name", "") or "")
     data["contact_title"] = str(getattr(lead, "contact_title", "") or "")
+    data["notes"] = str(getattr(lead, "notes", "") or "")
     return data
 
 
@@ -511,10 +526,70 @@ HEADCOUNT_WORD_RE = re.compile(r"\b(?:employees?|staff|headcount|workforce)\b", 
 LEAD_ECHO_RE = re.compile(r"\blead[ -]?(?:input|supplied|value)\b", re.IGNORECASE)
 
 
+CONFLICT_TABLE_ROW_RE = re.compile(
+    r"^\|\s*\**\s*(employee count|employees|headcount)\s*\**\s*\|([^|]+)\|([^|]+)\|",
+    re.IGNORECASE,
+)
+GUESSED_CONFLICT_RE = re.compile(
+    r"(?:effective range\s+)?likely between\s+\d+\s*[-–—to]+\s*\d+"
+    r"|probably between\s+\d+\s*[-–—to]+\s*\d+"
+    r"|midpoint(?:\s+of)?"
+    r"|compromise(?:\s+figure)?"
+    r"|split the difference"
+    r"|effective range likely[^.|]*",
+    re.IGNORECASE,
+)
+GENERIC_REVENUE_EVIDENCE_RE = re.compile(
+    r"salary|salaries|paylab|myjobmag|glassdoor|average pay|"
+    r"industry multiple|typical for (?:their|the) industry|"
+    r"headcount as a proxy|inferred data|no direct revenue|"
+    r"no company-specific financial|salary benchmark",
+    re.IGNORECASE,
+)
+NO_COMPANY_FINANCIALS_RE = re.compile(
+    r"no direct revenue|no company-specific financial|"
+    r"no (?:public |published )?(?:revenue|financial) (?:figures|data|numbers)|"
+    r"financial filings are publicly available|"
+    r"relies heavily on inferred",
+    re.IGNORECASE,
+)
+COMPANY_FINANCIAL_EVIDENCE_RE = re.compile(
+    r"\b(?:audited accounts|financial statements?|annual report|"
+    r"reported revenue|self-reported|turnover of|revenue of|"
+    r"arr of|filed accounts)\b",
+    re.IGNORECASE,
+)
+REVENUE_RANGE_LINE_RE = re.compile(
+    r"(?:low|mid|high|estimated revenue)\b|[₦$€£]\s*\d",
+    re.IGNORECASE,
+)
+UNKNOWN_REVENUE_SECTION = (
+    "**Revenue:** not found. Revenue is unknown; company-specific financial "
+    "evidence could not be confirmed.\n"
+    "Generic salary benchmarks, industry multiples, and headcount proxies "
+    "are not company revenue; those figures could not be confirmed.\n"
+)
+
+
 def sourced_employee_claims(report: str) -> list[tuple[str, tuple[int, int]]]:
     """Headcount figures on sourced report lines, ignoring echoes of the lead input."""
     claims: list[tuple[str, tuple[int, int]]] = []
     for line in _strip_quality_block(report).splitlines():
+        table = CONFLICT_TABLE_ROW_RE.match(line.strip())
+        if table:
+            researched = table.group(3)
+            if line_has_source(researched) or line_has_source(line):
+                claim = URL_RE.sub(" ", SOURCE_TAG_RE.sub(" ", researched))
+                claim = re.sub(r"\[[^\]]*\]", " ", claim)
+                span = parse_employee_span(claim) or parse_employee_span(
+                    claim + " employees"
+                )
+                if span:
+                    sources = extract_source_labels(researched) or extract_source_labels(line)
+                    figure = f"{span[0]}-{span[1]}" if span[0] != span[1] else str(span[0])
+                    label = f"{figure} (per {sources[0]})" if sources else figure
+                    claims.append((label, span))
+            continue
         if not HEADCOUNT_WORD_RE.search(line) or LEAD_ECHO_RE.search(line):
             continue
         if not line_has_source(line) or line_is_unverified(line):
@@ -913,6 +988,12 @@ def _quality_block(result: ResearchQualityResult) -> str:
             "### Inferences",
             *inference_lines,
             "",
+            "### Not This Company",
+            *(
+                [f"- {item}" for item in result.identity_rejections]
+                or ["- none"]
+            ),
+            "",
             "### Lead vs Research Conflicts",
             *conflict_lines,
             "",
@@ -926,12 +1007,143 @@ def _quality_block(result: ResearchQualityResult) -> str:
     )
 
 
+def mark_off_company_claims(
+    report: str,
+    lead: Any = None,
+) -> tuple[str, list[str]]:
+    """Flag look-alike and sector claims so they are not treated as company facts."""
+    identity = lead_identity(lead, report)
+    if not identity.get("company_name") and not identity.get("company_website"):
+        return report, []
+    lines = (report or "").splitlines()
+    out: list[str] = []
+    rejected: list[str] = []
+    in_quality = False
+    for line in lines:
+        if line.strip() == QUALITY_HEADING:
+            in_quality = True
+        if in_quality or not _looks_like_claim(line) or line_is_not_this_company(line):
+            if line_is_not_this_company(line):
+                rejected.append(re.sub(r"^[-*]\s+", "", line).strip())
+            out.append(line)
+            continue
+        if not claim_is_about_company(line, identity):
+            tagged = _append_tag(line, NOT_THIS_COMPANY_TAG)
+            rejected.append(re.sub(r"^[-*]\s+", "", tagged).strip())
+            out.append(tagged)
+        else:
+            out.append(line)
+    return "\n".join(out).rstrip() + ("\n" if report else ""), rejected
+
+
+def rewrite_unknown_revenue(report: str) -> str:
+    """Replace guessed revenue ranges when there is no company-specific financial evidence."""
+    text = report or ""
+    revenue = _section_text(text, ("revenue",))
+    if not revenue.strip():
+        return text
+    if re.search(r"\brevenue:\s*not found\b|\brevenue is unknown\b", revenue, re.IGNORECASE):
+        return text
+    has_range = bool(REVENUE_RANGE_LINE_RE.search(revenue))
+    if not has_range:
+        return text
+    report_and_revenue = f"{revenue}\n{text}"
+    generic = bool(
+        GENERIC_REVENUE_EVIDENCE_RE.search(revenue)
+        or NO_COMPANY_FINANCIALS_RE.search(revenue)
+        or (
+            GENERIC_REVENUE_EVIDENCE_RE.search(text)
+            and not COMPANY_FINANCIAL_EVIDENCE_RE.search(revenue)
+        )
+    )
+    company_specific = bool(COMPANY_FINANCIAL_EVIDENCE_RE.search(revenue))
+    if company_specific and not NO_COMPANY_FINANCIALS_RE.search(revenue):
+        return text
+    if not generic:
+        return text
+    _ = report_and_revenue
+    lines = text.splitlines()
+    out: list[str] = []
+    in_revenue = False
+    replaced = False
+    for line in lines:
+        if HEADING_RE.match(line):
+            title = HEADING_RE.sub("", line).strip().lower()
+            if in_revenue and not replaced:
+                out.extend(UNKNOWN_REVENUE_SECTION.rstrip().splitlines())
+                replaced = True
+            in_revenue = "revenue" in title
+            out.append(line)
+            continue
+        if in_revenue:
+            continue
+        out.append(line)
+    if in_revenue and not replaced:
+        out.extend(UNKNOWN_REVENUE_SECTION.rstrip().splitlines())
+    return "\n".join(out).rstrip() + ("\n" if text else "")
+
+
+def rewrite_guessed_conflict_resolutions(report: str) -> str:
+    """Keep both conflict values visible; drop a guessed middle figure."""
+    lines = (report or "").splitlines()
+    out: list[str] = []
+    for line in lines:
+        if GUESSED_CONFLICT_RE.search(line):
+            cleaned = GUESSED_CONFLICT_RE.sub("", line)
+            cleaned = re.sub(r"\s{2,}", " ", cleaned)
+            cleaned = re.sub(r"\.\s*\.", ".", cleaned)
+            cleaned = cleaned.replace(" .", ".").replace(" |", " |")
+            cleaned = cleaned.replace("**CONFLICT**. .", "**CONFLICT**.")
+            if "CONFLICT" in cleaned.upper() and "both values" not in cleaned.lower():
+                if cleaned.rstrip().endswith("|"):
+                    cleaned = cleaned.rstrip()[:-1].rstrip() + (
+                        " Keep both values; do not settle with a guessed figure. |"
+                    )
+                else:
+                    cleaned = (
+                        cleaned.rstrip(" .")
+                        + ". Keep both values; do not settle with a guessed figure."
+                    )
+            out.append(cleaned)
+        else:
+            out.append(line)
+    return "\n".join(out).rstrip() + ("\n" if report else "")
+
+
+def filter_recent_signals_for_company(
+    signals: str,
+    lead: Any = None,
+    report: str = "",
+) -> tuple[str, list[str]]:
+    identity = lead_identity(lead, report)
+    kept: list[str] = []
+    rejected: list[str] = []
+    for item in split_signal_items(signals):
+        if not item.strip():
+            continue
+        if identity.get("company_name") and not claim_is_about_company(item, identity):
+            rejected.append(item.strip())
+            continue
+        kept.append(item.strip())
+    if not kept:
+        return "", rejected
+    rendered = "\n".join(
+        item if item.startswith("- ") else f"- {item}" for item in kept
+    )
+    return rendered, rejected
+
+
 def annotate_recent_signals(
     signals: str,
     report: str = "",
     today: str | date | None = None,
+    lead: Any = None,
 ) -> str:
     text = (signals or "").strip()
+    if not text:
+        return text
+    filtered, _ = filter_recent_signals_for_company(text, lead, report)
+    text = filtered or ""
     if not text:
         return text
     as_of = _as_of_date(today)
@@ -963,6 +1175,9 @@ def annotate_service_relevant_signals(report: str, today: str | date | None = No
             out.append(line)
             continue
         if in_quality or not in_signals or not _looks_like_claim(line):
+            out.append(line)
+            continue
+        if line_is_inference(line) or line_is_not_this_company(line):
             out.append(line)
             continue
         out.append(_annotate_report_line(line, as_of))
@@ -1003,6 +1218,9 @@ def annotate_dated_event_lines(report: str, today: str | date | None = None) -> 
         if in_quality or in_gaps or in_signals or not _looks_like_claim(line):
             out.append(line)
             continue
+        if line_is_inference(line) or line_is_not_this_company(line):
+            out.append(line)
+            continue
         if looks_like_financial_table_line(line) and not looks_like_event_line(line):
             out.append(line)
             continue
@@ -1013,6 +1231,21 @@ def annotate_dated_event_lines(report: str, today: str | date | None = None) -> 
     return "\n".join(out).rstrip() + ("\n" if report else "")
 
 
+def _identity_rejections_from_quality_block(report: str) -> list[str]:
+    text = report or ""
+    marker = "### Not This Company"
+    if marker not in text:
+        return []
+    section = text.split(marker, 1)[1]
+    section = section.split("### ", 1)[0]
+    items: list[str] = []
+    for line in section.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("- ") and stripped != "- none":
+            items.append(stripped[2:].strip())
+    return items
+
+
 def review_research(
     report: str,
     lead: Any = None,
@@ -1021,17 +1254,30 @@ def review_research(
 ) -> ResearchQualityResult:
     """Annotate a research report so later stages can see source quality."""
     as_of = _as_of_date(today)
+    previous_rejections = _identity_rejections_from_quality_block(report)
     cleaned = normalize_report_markup(_strip_quality_block(report))
+    cleaned = rewrite_unknown_revenue(cleaned)
+    cleaned = rewrite_guessed_conflict_resolutions(cleaned)
     marked, _ = mark_unsourced_claims(cleaned)
     labelled, inferences = label_inferences(marked)
+    labelled, identity_rejections = mark_off_company_claims(labelled, lead)
     labelled = annotate_service_relevant_signals(labelled, as_of)
     labelled = annotate_dated_event_lines(labelled, as_of)
     sources = extract_source_labels(labelled)
     unverified = collect_unverified_claims(labelled)
-    annotated_signals = annotate_recent_signals(recent_signals, labelled, as_of)
+    _kept_signals, signal_rejections = filter_recent_signals_for_company(
+        recent_signals, lead, labelled
+    )
+    identity_rejections.extend(signal_rejections)
+    for item in previous_rejections:
+        if item not in identity_rejections:
+            identity_rejections.append(item)
+    annotated_signals = annotate_recent_signals(recent_signals, labelled, as_of, lead)
     conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
     contradictions = detect_contradictions(labelled, annotated_signals)
-    recency_notes = format_recency_notes(annotated_signals, as_of, labelled)
+    recency_notes = format_recency_notes(
+        annotated_signals, as_of, labelled, lead=lead
+    )
     result = ResearchQualityResult(
         report="",
         recent_signals=annotated_signals,
@@ -1042,6 +1288,7 @@ def review_research(
         unverified_claims=unverified,
         inferences=inferences,
         sources=sources,
+        identity_rejections=identity_rejections,
         recency_notes=recency_notes,
         today=as_of.isoformat(),
     )
