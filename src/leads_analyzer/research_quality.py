@@ -985,8 +985,13 @@ def review_research(
     return result
 
 
-def research_report_citation_guardrail(result: Any) -> tuple[bool, Any]:
-    """CrewAI task guardrail: keep the compiled report, then mark citation gaps."""
+# No return annotation: this module postpones annotations, so CrewAI would see the
+# string "tuple[bool, Any]" and refuse to build the task.
+def research_report_citation_guardrail(result: Any):
+    """CrewAI task guardrail: keep the compiled report, then mark citation gaps.
+
+    Returns ``(ok, report_or_error)``.
+    """
     raw = result if isinstance(result, str) else getattr(result, "raw", "") or ""
     text = str(raw).strip()
     if not text:
