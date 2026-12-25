@@ -518,3 +518,25 @@ def test_only_another_shortlisted_service_can_lead(tmp_path, fake_crews, found, 
     del found["write"]
     with pytest.raises(ValueError, match="already leads|isn't on the shortlist"):
         run_lead(LEAD, workspace=tmp_path, earlier=found, service=name)
+
+
+def test_the_email_is_about_the_pain_its_service_treats(fake_crews, tmp_path, monkeypatch):
+    seen = fake_crews()
+    real = Crew.kickoff
+
+    def kickoff(self, inputs=None, **more):
+        result = real(self, inputs=inputs, **more)
+        if self.tasks[-1].name == "service_recommendation_task":
+            # Recommends the service for the other pain, and shortlists nothing for the lead one.
+            other = result.pydantic.shortlist[1]
+            result.pydantic.headline_service, result.pydantic.shortlist = other, [other]
+        return result
+
+    monkeypatch.setattr(Crew, "kickoff", kickoff)
+    events = []
+    run_lead(LEAD, workspace=tmp_path, on_event=events.append)
+    asked = seen["email_review_task"]
+    assert asked["headline_service"] == "Investor Readiness Program™"
+    assert "No growth story" in asked["lead_pain"]
+    ranks = [e.data for e in events if (e.step, e.state) == ("rank", "finished")]
+    assert [r["lead_pain"]["pain"] for r in ranks] == ["Slow intake", "No growth story"]

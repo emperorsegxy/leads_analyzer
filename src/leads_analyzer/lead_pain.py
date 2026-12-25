@@ -20,6 +20,7 @@ from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import (
     ScoredPain,
 )
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
+    ServiceMatch,
     ServiceRecommendation,
 )
 
@@ -144,10 +145,52 @@ def choose_service(
     ]
     ranking.passed_over = []
 
-    others = [s for s in advice.shortlist if _key(s.service_name) not in (_key(service), _key(before.service_name))]
-    advice.headline_service = chosen
-    advice.shortlist = [before, *others]
-    advice.lead_with_pitch = f"{chosen.service_name} for this problem: {chosen.pain_addressed} {chosen.rationale}"
-    advice.recommendation_reasoning = f"Chosen by the sender over {before.service_name}. {chosen.rationale}"
-    advice.services_to_avoid = [s for s in advice.services_to_avoid if _key(service) not in _key(s)]
+    _promote(advice, chosen, f"Chosen by the sender over {before.service_name}.")
     return {**ranking.model_dump(), "chosen": True}, {**advice.model_dump(), "chosen": True}
+
+
+def _promote(advice: ServiceRecommendation, service: ServiceMatch, reason: str) -> None:
+    """Puts a shortlisted service first. The old pitch and reasons were for the other one."""
+    before, keys = advice.headline_service, {_key(service.service_name)}
+    keys.add(_key(before.service_name))
+    advice.headline_service = service
+    advice.shortlist = [before, *(s for s in advice.shortlist if _key(s.service_name) not in keys)]
+    advice.lead_with_pitch = f"{service.service_name} for this problem: {service.pain_addressed} {service.rationale}"
+    advice.recommendation_reasoning = f"{reason} {service.rationale}"
+    advice.services_to_avoid = [
+        s for s in advice.services_to_avoid if _key(service.service_name) not in _key(s)
+    ]
+
+
+def align(ranking: PainPriorityMap, advice: ServiceRecommendation) -> bool:
+    """
+    Makes sure the service leading the email treats the pain leading it, and says whether
+    the lead pain had to change. An email built on two different problems reads as one
+    about neither.
+
+    The service gives way first, because the pain was picked by rule. Only when nothing on
+    the shortlist treats that pain does the pain give way.
+    """
+    lead, headline = ranking.lead_pain, advice.headline_service
+    treats = set(map(_key, lead.matching_services))
+    if _key(headline.service_name) in treats:
+        return False
+    fitting = [s for s in advice.shortlist if _key(s.service_name) in treats]
+    if fitting:
+        best = max(fitting, key=lambda s: s.fit_score + s.impact_score)
+        _promote(advice, best, f"{headline.service_name} was suggested, but it treats a different pain.")
+        return False
+
+    pains = ranking.ranked_pain_points
+    treated = [p for p in pains if _key(headline.service_name) in map(_key, p.matching_services)]
+    new = _closest(headline.pain_addressed, treated or pains)
+    if new.pain == lead.pain:
+        return False
+    ranking.lead_pain = new
+    ranking.lead_pain_reasoning = headline.rationale
+    ranking.passed_over = [
+        *(p for p in ranking.passed_over if p.pain != new.pain),
+        PassedOverPain(pain=lead.pain, reason="No service that treats it made the shortlist."),
+    ]
+    ranking.pains_to_defer = [p for p in ranking.pains_to_defer if _closest(p.pain, pains) is not new]
+    return True

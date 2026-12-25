@@ -103,7 +103,8 @@ fit_scoring_task:
     - Keep or Cut: decision with one-line reasoning
 
     End with a SHORTLIST of the top 3 services that survived the cut,
-    ordered by combined score.
+    ordered by combined score. At least one must treat the lead pain, if
+    any that does survived the cut.
   agent: fit_scorer
 
 service_recommendation_task:
@@ -140,9 +141,10 @@ service_recommendation_task:
 
     Your job:
     1. Pick the single headline service — the one to lead with in the
-       first conversation. Prefer the service that addresses {lead_pain}.
-       It must be the sharpest nexus between their most urgent pain
-       and our highest-fit, highest-impact service from the shortlist.
+       first conversation. It must be a service that treats the lead
+       pain, {lead_pain}, because the email is about that pain. Among
+       the shortlisted services that do, take the one with the highest
+       fit and impact.
        If two services are close, pick the one that earns the meeting
        fastest, not the biggest deal.
 

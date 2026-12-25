@@ -29,7 +29,7 @@ from leads_analyzer.evidence import (
     sender_matches_company_person,
     text_reuses_excluded_claim,
 )
-from leads_analyzer.lead_pain import rank_pains
+from leads_analyzer.lead_pain import align, rank_pains
 from leads_analyzer.paths import (
     archive_run_outputs,
     build_run_meta,
@@ -189,6 +189,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     limits: DraftLimits = DraftLimits()
     rewrite: Rewrite | None = None
     pain_names: list[str] = []
+    ranking: PainPriorityMap | None = None
 
     def _emit(self, step: Step, state: str, attempt: int | None = None, **data: Any) -> None:
         """Report progress. A handler that fails is logged and never stops the run."""
@@ -507,8 +508,14 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 priority_map.model_dump_json(indent=2), encoding="utf-8"
             )
 
-        lead = priority_map.lead_pain
+        self._use_ranking(priority_map)
+        print(f"      Lead pain identified: {priority_map.lead_pain.pain[:60]}...")
+        if not earlier:
+            self._emit("rank", "finished", **priority_map.model_dump())
 
+    def _use_ranking(self, priority_map: PainPriorityMap) -> None:
+        self.ranking = priority_map
+        lead = priority_map.lead_pain
         self.state.lead_pain = (
             f"{lead.pain} "
             f"[priority: {lead.priority_score:.1f}, "
@@ -520,9 +527,6 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             f"- {item.pain}: {item.reason} ({item.conversation_note})"
             for item in (priority_map.pains_to_defer or [])
         )
-        print(f"      Lead pain identified: {lead.pain[:60]}...")
-        if not earlier:
-            self._emit("rank", "finished", **priority_map.model_dump())
 
     @listen(rate_pain_points)
     def match_services(self):
@@ -550,6 +554,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             recommendation = result.pydantic
             if recommendation is None:
                 raise RuntimeError("Service matching crew did not return a structured ServiceRecommendation.")
+
+            if align(self.ranking, recommendation):
+                self._use_ranking(self.ranking)
+                self._emit("rank", "finished", **self.ranking.model_dump())
 
             report = self.state.research_report
             recommendation.lead_with_pitch = sanitize_recommendation_text(
