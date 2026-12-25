@@ -11,7 +11,7 @@ from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import OutreachE
 from leads_analyzer.crews.email_tracer_crew.email_tracer_crew import EmailTrace
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import ValidationResult
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import BuyerPainProfile
-from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainPriorityMap
+from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainScores
 from leads_analyzer.crews.qualification_crew.qualification_crew import LeadScore
 from leads_analyzer.crews.researcher_crew.research_crew import RecentSignals
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import ServiceRecommendation
@@ -38,14 +38,18 @@ Northwind Clinics runs outpatient sites. [source: https://northwindclinics.examp
 """
 
 
-def _pain(name):
+def _pain(name, *services, urgency=8):
     return {
         "pain": name,
         "category": "operational",
-        "buyer_impact_score": 8,
-        "service_opportunity_score": 7,
-        "priority_score": 7.5,
-        "matching_services": ["Clinic operations design"],
+        **dict.fromkeys(("severity", "cost_of_inaction"), 8),
+        "urgency": urgency,
+        **dict.fromkeys(("service_fit", "addressability", "competitive_advantage"), 7),
+        "matching_services": list(services),
+        "opening_case": f"{name} hurts.",
+        "worth_opening_with": True,
+        "defer_reason": "",
+        "conversation_note": "",
     }
 
 
@@ -53,11 +57,19 @@ def _results(score, passes_on):
     """What each crew returns, keyed by the output its last task produces."""
     criterion = {"score": score // 5, "rationale": "Sourced."}
     match = {
-        "service_name": "Clinic operations design",
+        "service_name": "Revenue Engine™",
         "pain_addressed": "Slow intake",
         "fit_score": 8,
         "impact_score": 8,
         "rationale": "Direct fit.",
+    }
+
+    other = {
+        "service_name": "Investor Readiness Program™",
+        "pain_addressed": "No growth story.",
+        "fit_score": 9,
+        "impact_score": 9,
+        "rationale": "They are raising.",
     }
 
     def validation(attempt):
@@ -99,16 +111,16 @@ def _results(score, passes_on):
             messaging_angle="Intake",
             discovery_questions=[],
         ),
-        "pain_priority_task": lambda n: PainPriorityMap(
-            ranked_pain_points=[_pain("Slow intake")],
-            lead_pain=_pain("Slow intake"),
-            lead_pain_reasoning="Hurts most.",
-            pains_to_defer=[],
+        "pain_priority_task": lambda n: PainScores(
+            pains=[
+                _pain("No growth story", "Investor Readiness Program™", urgency=7),
+                _pain("Slow intake", "Revenue Engine™"),
+            ],
             strategic_note="",
         ),
         "service_recommendation_task": lambda n: ServiceRecommendation(
             headline_service=match,
-            shortlist=[],
+            shortlist=[match, other],
             lead_with_pitch="Faster intake.",
             services_to_avoid=[],
             recommendation_reasoning="Fits.",
@@ -444,7 +456,7 @@ def test_the_engines_own_drafts_keep_their_length(fake_crews, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "options", [{"check_only": True}, {"rewrite": Rewrite("n", "s", "b")}], ids=["check", "rewrite"]
+    "options", [{"check_only": True}, {"rewrite": Rewrite("n", "s", "b")}, {"service": "Any"}]
 )
 def test_they_need_the_steps_before_them(tmp_path, options):
     with pytest.raises(ValueError, match="starts from"):
@@ -474,3 +486,35 @@ def test_a_failed_trace_doesnt_fail_the_run(fake_crews, tmp_path, monkeypatch, c
     monkeypatch.setattr("leads_analyzer.flows.leads_flow.resolve", lambda *_: 1 / 0)
     assert run_lead(LEAD, workspace=tmp_path).email_passed
     assert "Couldn't trace" in caplog.text
+
+
+def test_leading_with_another_service_rewrites_the_email_around_it(fake_crews, tmp_path, found):
+    seen = fake_crews(passes_on=9)
+    del found["write"]
+    events = []
+    name = "Investor Readiness Program™"
+    state = run_lead(LEAD, workspace=tmp_path, earlier=found, service=name, on_event=events.append)
+
+    assert _outline(events)[:3] == [
+        ("rank", "finished", None), ("match", "finished", None), ("write", "started", 1),
+    ]
+    rank, match = events[0].data, events[1].data
+    assert rank["chosen"] and match["chosen"]
+    assert rank["lead_pain"]["pain"] == "No growth story"
+    assert match["headline_service"]["service_name"] == state.headline_service == name
+    assert [s["service_name"] for s in match["shortlist"]] == ["Revenue Engine™"]
+    asked = seen["email_review_task"]
+    assert asked["headline_service"] == name and "No growth story" in asked["lead_pain"]
+    assert "They are raising." in asked["lead_with_pitch"]
+    # A new email, so the usual length holds, and it doesn't try forever.
+    assert asked["min_words"] == 150
+    assert [e.attempt for e in events if (e.step, e.state) == ("write", "finished")] == [1, 2, 3]
+    # What the earlier run found isn't changed.
+    assert found["match"]["headline_service"]["service_name"] == "Revenue Engine™"
+
+
+@pytest.mark.parametrize("name", ["Revenue Engine™", "Market Mapper™"])
+def test_only_another_shortlisted_service_can_lead(tmp_path, fake_crews, found, name):
+    del found["write"]
+    with pytest.raises(ValueError, match="already leads|isn't on the shortlist"):
+        run_lead(LEAD, workspace=tmp_path, earlier=found, service=name)

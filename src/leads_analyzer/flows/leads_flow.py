@@ -29,6 +29,7 @@ from leads_analyzer.evidence import (
     sender_matches_company_person,
     text_reuses_excluded_claim,
 )
+from leads_analyzer.lead_pain import rank_pains
 from leads_analyzer.paths import (
     archive_run_outputs,
     build_run_meta,
@@ -498,9 +499,13 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 "strategic_pain_points": self.state.strategic_pain_points,
             })
             result = self._run_crew("rank", PainRatingCrew().crew(), inputs)
-            priority_map = result.pydantic
-            if priority_map is None:
-                raise RuntimeError("Pain rating crew did not return a structured PainPriorityMap.")
+            scores = result.pydantic
+            if scores is None:
+                raise RuntimeError("Pain rating crew did not return structured PainScores.")
+            priority_map = rank_pains(scores, self.state.service_catalogue)
+            (output_dir() / "pain_priority_map.md").write_text(
+                priority_map.model_dump_json(indent=2), encoding="utf-8"
+            )
 
         lead = priority_map.lead_pain
 
