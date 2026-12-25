@@ -15,7 +15,7 @@ from leads_analyzer.email_lines import plain, split_email
 
 TAG = re.compile(r"\s*\[([a-z][a-z ]*)(?::\s*([^\]]*))?\](?!\()", re.IGNORECASE)
 # These sections repeat or question earlier lines.
-REPORT_END = re.compile(r"^#+\s*(lead vs research conflicts|research quality checks)", re.I | re.M)
+REPORT_END = re.compile(r"^#+\s*(lead vs research conflicts|research quality checks)", re.IGNORECASE | re.MULTILINE)
 NOT_EVIDENCE = {"unverified", "inference", "not this company"}
 
 

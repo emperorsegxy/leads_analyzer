@@ -1,8 +1,7 @@
 """Running a lead from another program: progress, separate folders and the sender."""
 
-from types import SimpleNamespace
-
 import json
+from types import SimpleNamespace
 
 import pytest
 from crewai import LLM, Agent, BaseLLM, Crew, Task
@@ -411,7 +410,7 @@ def found(fake_crews, tmp_path):
 
 def test_check_only_never_rewords_the_email(fake_crews, tmp_path, found):
     seen = fake_crews(passes_on=5)
-    mine = "Hi Priya,\n\nMy own words.\n\nBest,\nTobi Ade"
+    mine = "Hi Priya,\n\nMy own words—kept as typed.\n\nBest,\nTobi Ade"
     found["write"]["body"] = mine
     events = []
     state = run_lead(

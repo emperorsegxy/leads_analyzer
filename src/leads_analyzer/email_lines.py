@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-GREETING = re.compile(r"^(hi|hello|hey|dear|good (morning|afternoon|evening))\b.{0,60}$", re.I)
-CLOSER = re.compile(r"^(best|thanks|thank you|(kind |best |warm )?regards|cheers|sincerely)\b", re.I)
+GREETING = re.compile(r"^(hi|hello|hey|dear|good (morning|afternoon|evening))\b.{0,60}$", re.IGNORECASE)
+CLOSER = re.compile(r"^(best|thanks|thank you|(kind |best |warm )?regards|cheers|sincerely)\b", re.IGNORECASE)
 SENTENCE = re.compile(
     r"(?:(?<=[.!?])|(?<=[.!?][”\"’)]))"
     r"(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bMrs\.)"
@@ -43,8 +43,11 @@ def split_email(body: str, sender_name: str = "") -> EmailParts:
     if parts and GREETING.match(parts[0]):
         email.greeting = parts.pop(0)
     for i, part in enumerate(parts):
+        first = part.splitlines()[0]
+        # "Thanks for reading this far." is part of the message, not the end of it.
+        sentence = first.endswith((".", "?")) and len(first.split()) > 2
+        closes = CLOSER.match(part) and len(part.split()) < 20 and not sentence
         # Some drafts end with just the name, without "Best," before it.
-        closes = CLOSER.match(part) and len(part.split()) < 20
         if i and (closes or (sender_name and part.startswith(sender_name))):
             email.sign_off = "\n\n".join(parts[i:])
             del parts[i:]

@@ -652,7 +652,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
     def _apply_draft(self, email, validation, iteration: int, passed: bool) -> None:
         self.state.email_subject = email.subject_line
-        self.state.email_body = _normalise_dashes(email.body)
+        self.state.email_body = email.body
         self.state.email_word_count = email.word_count
         self.state.email_hook_source = email.hook_source
         self.state.email_iteration = iteration
@@ -707,17 +707,13 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 email = draft_result.pydantic
                 if email is None:
                     raise RuntimeError("Email drafter crew did not return a structured OutreachEmail.")
+                email.body = _normalise_dashes(email.body)
             email.word_count = email_body_word_count(
                 email.body,
                 (self.state.sender_name, self.state.sender_title, self.state.sender_company),
             )
             if not earlier:
-                self._emit(
-                    "write",
-                    "finished",
-                    iteration,
-                    **{**email.model_dump(), "body": _normalise_dashes(email.body)},
-                )
+                self._emit("write", "finished", iteration, **email.model_dump())
 
             print(f"         Iteration {iteration}/{self.limits.drafts} — validating...")
             validation_result = self._run_crew(
