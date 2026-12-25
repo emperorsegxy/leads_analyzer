@@ -3,6 +3,7 @@
 import pytest
 
 from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import EmailDrafterCrew
+from leads_analyzer.crews.email_tracer_crew.email_tracer_crew import EmailTracerCrew
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import EmailValidatorCrew
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import PainPointsCrew
 from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainRatingCrew
@@ -21,6 +22,7 @@ from leads_analyzer.crews.service_matching_crew.service_matching_crew import Ser
         ServiceMatchingCrew,
         EmailDrafterCrew,
         EmailValidatorCrew,
+        EmailTracerCrew,
     ],
 )
 def test_crew_builds(crew_class, monkeypatch):

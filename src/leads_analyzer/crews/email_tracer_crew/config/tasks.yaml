@@ -1,0 +1,29 @@
+email_trace_task:
+  description: >
+    Below are the numbered lines of an email to {contact_name} at
+    {company_name}, then numbered pains and numbered evidence from the
+    research behind it.
+
+    EMAIL LINES
+    {lines}
+
+    PAINS
+    {pains}
+
+    EVIDENCE
+    {evidence}
+
+    For every email line, give:
+    - evidence: the number of the item whose fact the line states or
+      directly refers to. The names, dates or events must match. Being on
+      the same topic is not enough. Use 0 if no item fits.
+    - pain: the number of the pain the line describes, asks about or
+      offers to fix. Use 0 if it is about none of them.
+
+    A line can have both, one or neither. The closing question usually
+    has neither. Return every line once, in order, using only the numbers
+    above.
+  expected_output: >
+    One entry per email line with its line number, evidence number and
+    pain number.
+  agent: email_tracer

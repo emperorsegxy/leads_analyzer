@@ -1,14 +1,14 @@
 """Running a lead from another program: progress, separate folders and the sender."""
 
-from types import SimpleNamespace
-
 import json
+from types import SimpleNamespace
 
 import pytest
 from crewai import LLM, Agent, BaseLLM, Crew, Task
 
 from leads_analyzer import paths
 from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import OutreachEmail
+from leads_analyzer.crews.email_tracer_crew.email_tracer_crew import EmailTrace
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import ValidationResult
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import BuyerPainProfile
 from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainPriorityMap
@@ -18,7 +18,7 @@ from leads_analyzer.crews.service_matching_crew.service_matching_crew import Ser
 from leads_analyzer.env import resolve_sender
 from leads_analyzer.events import STEPS
 from leads_analyzer.flows.leads_flow import CONNECTION_RETRIES, LeadsAnalyzerFlow, _normalise_dashes
-from leads_analyzer.runner import run_lead
+from leads_analyzer.runner import Rewrite, run_lead
 
 LEAD = {
     "company_name": "Northwind Clinics",
@@ -123,6 +123,7 @@ def _results(score, passes_on):
             revision_notes="",
         ),
         "validation_verdict_task": validation,
+        "email_trace_task": lambda n: EmailTrace(lines=[{"line": 1, "evidence": 1, "pain": 99}]),
     }
 
 
@@ -141,7 +142,7 @@ def fake_crews(monkeypatch):
             last = self.tasks[-1].name
             calls[last] = calls.get(last, 0) + 1
             seen[last] = inputs
-            for task in self.tasks:
+            for task in self.tasks if self.task_callback else []:
                 self.task_callback(SimpleNamespace(name=task.name))
             return SimpleNamespace(
                 pydantic=results[last](calls[last]),
@@ -157,7 +158,7 @@ def fake_crews(monkeypatch):
 
 
 def _outline(events):
-    return [(e.step, e.state, e.attempt) for e in events if e.state != "agent_done"]
+    return [(e.step, e.state, e.attempt) for e in events if e.state not in ("agent_done", "traced")]
 
 
 def test_every_step_reports_its_start_agents_and_results(fake_crews, tmp_path):
@@ -341,7 +342,7 @@ def test_a_run_can_start_from_any_step(fake_crews, tmp_path, start):
         checked["email_body"] = _normalise_dashes(checked["email_body"])
         del checked["word_count"]
     assert seen == {name: asked[name] for name in seen}
-    assert len(seen) == len(STEPS) - len(before)
+    assert len(seen) == len(STEPS) - len(before) + 1  # The tracer always runs.
     # Everything but the token counts and which run it was is the same.
     ignore = {"id", "email_word_count", *(f"total_{x}" for x in ("prompt_tokens", "completion_tokens", "tokens", "requests"))}
     assert state.model_dump(exclude=ignore) == full.model_dump(exclude=ignore)
@@ -391,3 +392,85 @@ def test_agents_keep_trying_while_the_connection_is_away(monkeypatch, model):
     LeadsAnalyzerFlow()._run_crew("research", Crew(agents=[agent], tasks=[task]), {})
     # The connection CrewAI really uses, not just the setting.
     assert agent.llm._get_sync_client().max_retries == CONNECTION_RETRIES
+
+
+# ── A person changes the email ───────────────────────────────────────
+
+
+@pytest.fixture
+def found(fake_crews, tmp_path):
+    """What a finished run left behind."""
+    fake_crews()
+    events = []
+    run_lead(LEAD, workspace=tmp_path / "first", on_event=events.append)
+    data = _finished(events)
+    del data["check"]
+    return data
+
+
+def test_check_only_never_rewords_the_email(fake_crews, tmp_path, found):
+    seen = fake_crews(passes_on=5)
+    mine = "Hi Priya,\n\nMy own words—kept as typed.\n\nBest,\nTobi Ade"
+    found["write"]["body"] = mine
+    events = []
+    state = run_lead(
+        LEAD, workspace=tmp_path, earlier=found, check_only=True, on_event=events.append
+    )
+    assert _outline(events) == [("check", "started", 1), ("check", "finished", 1)]
+    assert (state.email_body, state.email_passed) == (mine, False)
+    assert seen["validation_verdict_task"]["email_body"] == mine
+    assert seen["validation_verdict_task"]["min_words"] == 80
+
+
+def test_a_rewrite_follows_the_note_and_stops_after_three_drafts(fake_crews, tmp_path, found):
+    seen = fake_crews(passes_on=9)
+    del found["write"]
+    events = []
+    ask = Rewrite(note="Make it shorter", subject="Old subject", body="Old body.")
+    run_lead(LEAD, workspace=tmp_path, earlier=found, rewrite=ask, on_event=events.append)
+    assert [e.attempt for e in events if (e.step, e.state) == ("write", "finished")] == [1, 2, 3]
+    feedback = seen["email_review_task"]["rewrite_feedback"]
+    # The last draft still knows what was asked, as well as why the one before it was rejected.
+    for part in ("Make it shorter", "Old subject", "Old body.", "Shorten it."):
+        assert part in feedback
+    assert seen["email_review_task"]["min_words"] == 80
+
+
+def test_the_engines_own_drafts_keep_their_length(fake_crews, tmp_path):
+    seen = fake_crews()
+    run_lead(LEAD, workspace=tmp_path)
+    for task in ("email_review_task", "validation_verdict_task"):
+        assert (seen[task]["min_words"], seen[task]["max_words"]) == (150, 200)
+
+
+@pytest.mark.parametrize(
+    "options", [{"check_only": True}, {"rewrite": Rewrite("n", "s", "b")}], ids=["check", "rewrite"]
+)
+def test_they_need_the_steps_before_them(tmp_path, options):
+    with pytest.raises(ValueError, match="starts from"):
+        run_lead(LEAD, workspace=tmp_path, earlier={"research": {}}, **options)
+
+
+def test_each_line_is_traced_once_the_email_is_settled(fake_crews, tmp_path, monkeypatch):
+    seen = fake_crews(passes_on=2)
+    events = []
+    run_lead(LEAD, workspace=tmp_path, on_event=events.append)
+    [traced] = [e for e in events if e.state == "traced"]
+    assert (traced.step, traced.attempt) == ("check", 2)
+    assert events[-1] is traced
+    [line] = traced.data["lines"]
+    assert line["text"] == "Your clinics — all of them — need faster intake."
+    assert line["evidence"] == {
+        "kind": "fact",
+        "text": "Northwind Clinics runs outpatient sites",
+        "source": "https://northwindclinics.example/about",
+    }
+    assert line["pain"] is None  # There is no pain 99.
+    assert seen["email_trace_task"]["lines"] == "1. " + line["text"]
+
+
+def test_a_failed_trace_doesnt_fail_the_run(fake_crews, tmp_path, monkeypatch, caplog):
+    fake_crews()
+    monkeypatch.setattr("leads_analyzer.flows.leads_flow.resolve", lambda *_: 1 / 0)
+    assert run_lead(LEAD, workspace=tmp_path).email_passed
+    assert "Couldn't trace" in caplog.text

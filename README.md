@@ -83,6 +83,9 @@ state = run_lead(
 
 - **Progress:** each step (`research`, `qualify`, `pains`, `rank`, `match`, `write`, `check`) sends `started`, one `agent_done` per agent task, then `finished` with its results in `event.data`. Write and check repeat for each draft, numbered by `event.attempt`; `state.email_iteration` is the draft that was kept. If your handler raises, the error is logged and the run carries on.
 - **Starting part of the way through:** pass `earlier={"research": data, "qualify": data}` with the `event.data` of each finished step from a previous run, and the flow carries on from the next one. To start from the checks, include the draft to check.
+- **Checking an email someone edited:** pass their draft in `earlier["write"]` and `check_only=True`. The nine checks run once on their exact words, and nothing is reworded.
+- **Rewriting from a note:** pass every step before the draft in `earlier`, and `rewrite=Rewrite(note, subject, body)` with the draft they were reading. It writes and checks up to three drafts. Both of these accept emails from 80 words, so "make it shorter" can work; the engine's own drafts keep the 150–200 rule.
+- **Where each line came from:** after the last check, a `traced` event lists the kept email's lines with the pain and the sourced finding each one rests on, if any. A small extra model call does this. If it fails, the run carries on without it.
 - **Connection drops:** an AI call that can't connect is tried for about a minute, and the agent repeats that twice, before the run fails.
 - **Files:** everything the run writes stays inside `workspace`. Give each run its own.
 - **Several runs at once:** start one process per run. CrewAI saves files relative to the process's working directory, so a second `run_lead` in the same process is refused.
