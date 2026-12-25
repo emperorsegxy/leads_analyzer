@@ -4,7 +4,10 @@ import pytest
 
 from leads_analyzer.catalogue import format_catalogue_for_prompt
 from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainPriorityMap, PainScores
-from leads_analyzer.lead_pain import choose_service, rank_pains
+from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
+    ServiceRecommendation,
+)
+from leads_analyzer.lead_pain import align, choose_service, rank_pains
 
 CATALOGUE = format_catalogue_for_prompt()
 
@@ -138,3 +141,57 @@ def test_choosing_a_service_works_on_runs_from_before_urgency_was_kept():
     assert [s["service_name"] for s in new_match["shortlist"]] == ["Google My Name™", "Authority Builder™"]
     assert "Google" not in new_match["lead_with_pitch"]
     assert new_match["services_to_avoid"] == ["Market Mapper: no need"]
+
+
+# ── The service has to treat the lead pain ───────────────────────────
+
+
+def advice(headline, *shortlist):
+    return ServiceRecommendation(
+        headline_service=headline,
+        shortlist=[headline, *shortlist],
+        lead_with_pitch=f"{headline['service_name']} can help.",
+        services_to_avoid=["Authority Builder™: slow", "Market Mapper™: no need"],
+        recommendation_reasoning="Because.",
+    )
+
+
+ROUTING = service("Revenue Engine™", "The campaign-to-sales handoff is likely breaking.")
+AUTHORITY = "Institutional brand authority is trailing."
+
+
+def test_a_service_for_another_pain_gives_way_to_one_for_the_lead_pain():
+    """A real rerun led with brand authority and offered a sales service, so the email matched neither."""
+    ranking = rank(BRAND)
+    ranking.ranked_pain_points += rank(HANDOFF).ranked_pain_points
+    pick = advice(
+        ROUTING,
+        service("Google My Name™", AUTHORITY, 6, 6),
+        service("Authority Builder™", AUTHORITY, 7, 6),
+    )
+    assert align(ranking, pick) is False
+    assert pick.headline_service.service_name == "Authority Builder™"
+    assert [s.service_name for s in pick.shortlist] == ["Revenue Engine™", "Google My Name™"]
+    assert "Revenue Engine™ can help" not in pick.lead_with_pitch
+    assert pick.services_to_avoid == ["Market Mapper™: no need"]
+    assert ranking.lead_pain.pain == BRAND["pain"]
+
+
+def test_the_pain_gives_way_when_nothing_on_the_shortlist_treats_it():
+    ranking = rank(pain("Old lead", (9, 9, 9), services=["Market Mapper™"]), HANDOFF, BRAND)
+    assert ranking.lead_pain.pain == "Old lead"
+    pick = advice(ROUTING)
+    assert align(ranking, pick) is True
+    assert pick.headline_service.service_name == "Revenue Engine™"
+    assert ranking.lead_pain.pain == HANDOFF["pain"]
+    assert [(p.pain, p.reason) for p in ranking.passed_over] == [
+        ("Old lead", "No service that treats it made the shortlist.")
+    ]
+    assert ranking.pains_to_defer == []
+
+
+def test_a_matching_pick_is_left_alone():
+    ranking, pick = rank(HANDOFF, BRAND), advice(ROUTING)
+    before = (ranking.model_copy(deep=True), pick.model_copy(deep=True))
+    assert align(ranking, pick) is False
+    assert (ranking, pick) == before

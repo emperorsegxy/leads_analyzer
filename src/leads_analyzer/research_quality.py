@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Mapping
 
 from leads_analyzer.company_identity import (
@@ -197,6 +197,8 @@ WEBSITE_LABEL_RE = re.compile(
 SOURCES_HEADING_RE = re.compile(r"^#{1,6}\s+.*\bsources\b", re.IGNORECASE)
 LEADERSHIP_HEADING_RE = re.compile(r"^#{1,6}\s+.*leadership", re.IGNORECASE)
 CEO_FAMILY = {"ceo", "group ceo"}
+# The exact titles that only one person at a company holds.
+TOP_TITLE_RE = re.compile(r"^(?:group )?(?:managing director|ceo)(?:(?: and)? (?:managing director|ceo))?$")
 LOCATION_LABEL_RE = re.compile(
     r"(?:\*\*)?\s*"
     r"(?:headquarters\s+location|hq\s+location|headquarters|hq|location)"
@@ -868,15 +870,24 @@ def titles_equivalent(lead_title: str, research_title: str) -> bool:
     return lead_core == research_core
 
 
+def _top_roles(core: str) -> set[str]:
+    if not TOP_TITLE_RE.match(core):
+        return set()
+    return {role for role in ("managing director", "ceo") if role in core}
+
+
 def titles_confusable(lead_title: str, research_title: str) -> bool:
-    """CEO and Group CEO are different roles that outreach can easily mix up."""
+    """Roles outreach can easily mix up, such as CEO, Group CEO and Managing Director/CEO."""
     lead_core = title_core(lead_title)
     research_core = title_core(research_title)
     if not lead_core or not research_core:
         return False
     if lead_core == research_core:
         return True
-    return lead_core in CEO_FAMILY and research_core in CEO_FAMILY
+    if lead_core in CEO_FAMILY and research_core in CEO_FAMILY:
+        return True
+    # "Managing Director/CEO" clashes with "CEO", but a separate MD and CEO is normal.
+    return bool(_top_roles(lead_core) & _top_roles(research_core))
 
 
 def names_match(contact_name: str, found_name: str) -> bool:
@@ -1174,6 +1185,9 @@ def extract_person_title_pairs(
     return dedupe_person_title_pairs(pairs)
 
 
+LEAD_ECHO_RE = re.compile(r"lead input|^[\s\-*]*lead\b[^:]{0,20}:", re.IGNORECASE)
+
+
 def detect_contact_role_conflicts(
     lead: Any,
     report: str,
@@ -1193,12 +1207,17 @@ def detect_contact_role_conflicts(
     pairs = extract_person_title_pairs(haystack, data.get("company_name", ""))
     conflicts: list[FactConflict] = []
     seen_research: set[str] = set()
+    # The report also repeats what the lead said, marked unverified or as one side of a
+    # conflict. That isn't research agreeing with it.
     contact_title_confirmed = bool(
         contact_name
         and contact_title
         and any(
-            names_match(contact_name, person) and titles_equivalent(contact_title, title)
-            for person, title, _line in pairs
+            names_match(contact_name, person)
+            and titles_equivalent(contact_title, title)
+            and not line_is_unverified(line)
+            and not LEAD_ECHO_RE.search(line)
+            for person, title, line in pairs
         )
     )
 
@@ -1443,9 +1462,13 @@ def extract_model_conflict_lines(report: str) -> list[str]:
             continue
         if _is_markdown_table_header_or_separator(stripped):
             continue
-        if re.search(r"conflict|vs\.?|versus|lead input|lead:", stripped, re.IGNORECASE):
+        if (
+            re.search(r"conflict|vs\.?|versus|lead input|lead:", stripped, re.IGNORECASE)
+            or MODEL_SIDE_RE.match(stripped)
+            or re.search(r":\**\s*$", stripped)
+        ):
             collected.append(stripped if stripped.startswith("- ") else f"- {stripped}")
-    return collected
+    return _join_conflict_sides(collected)
 
 
 TABLE_SEPARATOR_RE = re.compile(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$")
@@ -1472,11 +1495,53 @@ def _is_markdown_table_header_or_separator(line: str) -> bool:
     return False
 
 
+MODEL_SIDE_RE = re.compile(
+    r"^[\s\-*]*(?P<side>lead|research)(?:ed|\s+input|\s+value|\s+finding)?s?\s*\**\s*:\s*\**\s*(?P<value>.+)$",
+    re.IGNORECASE,
+)
+
+
+def _join_conflict_sides(lines: list[str]) -> list[str]:
+    """The compiler sometimes writes each side on its own line. Put them back together."""
+    joined: list[str] = []
+    topic, lead_side = "", ""
+    for line in lines:
+        side = MODEL_SIDE_RE.match(line)
+        if not side:
+            topic = line.strip(" -*:") if re.search(r":\**\s*$", line) else ""
+            if not topic:
+                joined.append(line)
+        elif side["side"].lower() == "lead":
+            lead_side = side["value"].strip()
+        elif lead_side:
+            both = f"lead input `{lead_side}` vs research `{side['value'].strip()}`"
+            joined.append(f"- {topic or 'Lead vs research'}: {both}")
+            lead_side = ""
+    return joined
+
+
+def _is_real_conflict(field: str, conflict: FactConflict, lead: Mapping[str, str] | None) -> bool:
+    """The compiler also lists figures that agree, and ones the lead never gave."""
+    column = {"founding_year": "", "contact_role": "", "website": "company_website"}.get(field, field)
+    if lead is not None and column in lead and not lead[column].strip():
+        return False
+    if field == "employee_count":
+        spans = [
+            parse_employee_span(text) or parse_employee_span(f"{text} employees")
+            for text in (conflict.lead_value, conflict.research_value)
+        ]
+        if all(spans):
+            return employee_spans_conflict(spans[0], spans[1])
+    return _normalize_text(conflict.lead_value) != _normalize_text(conflict.research_value)
+
+
 def merge_model_conflicts(
     conflicts: list[FactConflict],
     report: str,
+    lead: Any = None,
 ) -> list[FactConflict]:
     merged = list(conflicts)
+    given = _as_mapping(lead) if lead is not None else None
     known_fields = {item.field for item in merged}
     field_hints = (
         ("founding_year", r"year founded|founding|incorporation"),
@@ -1509,14 +1574,15 @@ def merge_model_conflicts(
         elif field == "employee_count" and len(spans) >= 2:
             lead_value = f"{spans[0][0]}-{spans[0][1]}"
             research_value = f"{spans[1][0]}-{spans[1][1]}"
-        merged.append(
-            FactConflict(
-                field=field,
-                label=label if field != "founding_year" else "Year founded",
-                lead_value=lead_value or "see model conflict",
-                research_value=research_value,
-            )
+        conflict = FactConflict(
+            field=field,
+            label=label if field != "founding_year" else "Year founded",
+            lead_value=lead_value or "see model conflict",
+            research_value=research_value,
         )
+        if not _is_real_conflict(field, conflict, given):
+            continue
+        merged.append(conflict)
         known_fields.add(field)
     return merged
 
@@ -2083,11 +2149,62 @@ def filter_recent_signals_for_company(
     return rendered, rejected
 
 
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+_DAY = rf"(?:\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}\s+{_MONTH}\.?,?\s+\d{{4}}|{_MONTH}\.?\s+\d{{1,2}},?\s+\d{{4}})"
+SOURCE_DAY_RE = re.compile(rf"(https?://[^\s,;)\]]+)[,;]?\s*\(?({_DAY})", re.IGNORECASE)
+WRITTEN_DAY_RE = re.compile(
+    rf"(?:,?\s*(?:as\s+)?(?:reported|published|stated|announced|posted|dated)?\s*(?:on\s+)?)({_DAY})",
+    re.IGNORECASE,
+)
+
+
+def _day(text: str) -> date | None:
+    text = re.sub(r"[.,]", "", text).strip()
+    text = re.sub(r"[A-Za-z]+", lambda word: word[0][:3].title(), text)
+    for style in ("%Y-%m-%d", "%d %b %Y", "%b %d %Y"):
+        try:
+            return datetime.strptime(text, style).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _page(url: str) -> str:
+    return re.sub(r"^https?://(?:www\.)?", "", url.lower()).rstrip("/.")
+
+
+def use_source_dates(signals: str, research: str) -> str:
+    """
+    A signal can carry one article's date and another page's link, which makes an old
+    page look new. Where the research noted a day beside that link, it wins.
+    """
+    days: dict[str, set[date]] = {}
+    for url, day in SOURCE_DAY_RE.findall(research or ""):
+        if found := _day(day):
+            days.setdefault(_page(url), set()).add(found)
+
+    fixed = []
+    for line in signals.splitlines():
+        tag = DATE_TAG_RE.search(line)
+        claimed = parse_as_of_period(tag.group(0)) if tag else None
+        links = {_page(url) for url in extract_urls(line)}
+        known = days.get(links.pop(), set()) if len(links) == 1 else set()
+        if claimed and known and not any(claimed[0] <= day <= claimed[1] for day in known):
+            text = line[: tag.start()]
+            for written in reversed(list(WRITTEN_DAY_RE.finditer(text))):
+                if (day := _day(written.group(1))) and claimed[0] <= day <= claimed[1]:
+                    text = text[: written.start()] + text[written.end() :]
+            line = f"{text.rstrip()} [date: {max(known).isoformat()}]{line[tag.end() :]}"
+        fixed.append(line)
+    return "\n".join(fixed)
+
+
 def annotate_recent_signals(
     signals: str,
     report: str = "",
     today: str | date | None = None,
     lead: Any = None,
+    corpus: str = "",
 ) -> str:
     text = (signals or "").strip()
     if not text:
@@ -2096,6 +2213,7 @@ def annotate_recent_signals(
     text = filtered or ""
     if not text:
         return text
+    text = use_source_dates(text, f"{report}\n{corpus}")
     as_of = _as_of_date(today)
     if line_has_source(text) or line_is_unverified(text) or line_is_inference(text):
         labelled, _ = label_inferences(text)
@@ -2288,10 +2406,12 @@ def review_research(
     for item in previous_rejections:
         if item not in identity_rejections:
             identity_rejections.append(item)
-    annotated_signals = annotate_recent_signals(recent_signals, labelled, as_of, lead)
+    annotated_signals = annotate_recent_signals(
+        recent_signals, labelled, as_of, lead, research_corpus
+    )
     annotated_signals = restore_month_heading_dates(annotated_signals, as_of)
     conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
-    conflicts = merge_model_conflicts(conflicts, labelled)
+    conflicts = merge_model_conflicts(conflicts, labelled, lead)
     labelled = rewrite_disputed_founding_year_header(labelled, conflicts)
     labelled = inject_conflict_section(labelled, conflicts)
     contradictions = detect_contradictions(labelled, annotated_signals)

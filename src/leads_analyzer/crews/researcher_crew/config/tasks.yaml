@@ -261,9 +261,12 @@ research_report_task:
 
     If the compiled research disagrees with a lead-supplied fact, add a
     Lead vs Research Conflicts note that shows both values. Do not pick
-    one silently. Do not settle a conflict with a guessed middle value
+    one silently. Write each on one line as: Field: lead input `value`
+    vs research `value`. List only facts the lead actually supplied and
+    research contradicts. Do not settle a conflict with a guessed middle value
     or an "effective range". If research names a different person or a
-    different role for {contact_name}, keep the lead contact unchanged
+    different role for {contact_name}, or a different person holding the
+    same top role, keep the lead contact unchanged
     and list both the lead title and the researched role.
 
     CITATION AND INFERENCE RULES
@@ -335,6 +338,10 @@ recent_signals_task:
     - Every signal needs a date or as-of period AND a source link (URL).
       Put both on the same line: [date: YYYY-MM-DD or YYYY-MM] or
       [as-of: early 2023 / Q1 2025] and [source: https://...].
+    - The date must be the date of the page you link to. Never put one
+      article's date beside another page's URL. A profile, tag or listing
+      page is not a dated article: link to the article itself, or treat
+      the signal as undated. The claim must be on the page you link to.
     - A named outlet without a URL is not enough for a recent trigger.
     - If a signal has no source link, mark it [unverified].
     - If a signal has no date or as-of period, mark it

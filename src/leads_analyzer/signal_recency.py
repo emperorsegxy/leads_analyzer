@@ -383,8 +383,8 @@ def split_signal_items(text: str) -> list[str]:
     if len(lines) > 1:
         return lines
     paragraph = lines[0]
-    # Split a prose summary after each source tag so each signal can be dated.
-    parts = re.split(r"(?<=\])\s+(?:and\s+)?|(?<=\.)\s+", paragraph)
+    # Split a prose summary after each run of tags so each signal can be dated.
+    parts = re.split(r"(?<=\])\s+(?!\[)(?:and\s+)?|(?<=\.)\s+(?!\[)", paragraph)
     items = [part.strip(" .;") for part in parts if part.strip(" .;")]
     return items or [paragraph]
 
