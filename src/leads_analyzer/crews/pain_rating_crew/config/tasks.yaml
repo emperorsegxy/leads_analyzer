@@ -141,10 +141,12 @@ service_opportunity_task:
 pain_priority_task:
   description: >
     You have two sets of scores for every pain point identified for
-    {company_name}: buyer_impact_score (how badly it hurts them) and
-    service_opportunity_score (how well we can address it). Your job
-    is to combine them into a single priority map and make a clear
-    recommendation on which pain to lead with.
+    {company_name}: how badly it hurts them, and how well we can address
+    it. Your job is to bring both sets together, pain by pain, and add
+    your judgement on which pains could open a conversation.
+
+    Do not rank the pains, do not combine the scores and do not name a
+    lead pain. The system works those out from your answer.
 
     RESEARCH REPORT (ground the recommendation in this report):
     {research_report}
@@ -158,45 +160,31 @@ pain_priority_task:
     Do not justify the lead pain with an unverified claim or a disputed
     lead-input figure.
 
-    SCORING
-    Compute priority_score for each pain as:
-      priority_score = (buyer_impact_score * 0.55) + (service_opportunity_score * 0.45)
-
-    The buyer weight is slightly higher because a pain that does not
-    genuinely hurt them will never create urgency, regardless of how
-    well we can solve it. But a high-severity pain we cannot credibly
-    address is a conversation we will lose.
-
-    LEAD PAIN SELECTION
-    The lead pain is not automatically the highest priority_score.
-    Before confirming, check:
-    - Is there a clear service match (matching_services not empty)?
-    - Is urgency >= 7? A high-severity but low-urgency pain rarely
-      converts in a first conversation.
-    - Would naming this pain make a {contact_title} at a company like
-      this stop and engage, or does it feel too abstract?
-
-    If the top scorer fails any of these checks, explain why and select
-    the next best candidate. Document the reasoning.
-
-    PAINS TO DEFER
-    Identify pains that score high on buyer_impact but low on
-    service_opportunity — these are real problems we are not positioned
-    to solve. Flag them as defer: we should acknowledge them in
-    conversation but not try to own them. Attempting to pitch against
-    a pain we cannot credibly address destroys trust faster than
-    ignoring it.
+    FOR EVERY PAIN
+    1. Copy its six scores exactly as the two analysts gave them:
+       severity, urgency, cost_of_inaction, service_fit, addressability
+       and competitive_advantage. Do not adjust, average or round them.
+       If the wording of a pain differs slightly between the analysts, it
+       is still the same pain.
+    2. Copy its matching services, or leave the list empty if there are
+       none.
+    3. opening_case: 1-3 sentences on what a {contact_title} at this
+       company would recognise in this pain and why it matters to them
+       now, grounded in specific signals from this lead.
+    4. worth_opening_with: true if naming this pain would make a
+       {contact_title} at a company like this stop and engage. False only
+       if it is too abstract for that.
+    5. If it hurts them badly but we are not positioned to solve it, give
+       a defer_reason, and a conversation_note on how to acknowledge it
+       if the buyer raises it. Otherwise leave both empty. Pitching
+       against a pain we cannot credibly address destroys trust faster
+       than ignoring it.
   expected_output: >
-    A complete PainPriorityMap with:
-    - ranked_pain_points: all pains ordered by priority_score, each
-      showing pain description, category, buyer_impact_score,
-      service_opportunity_score, priority_score, and matching_services
-    - lead_pain: the single pain to open with, including all scores
-      and matching services
-    - lead_pain_reasoning: 2-4 sentences explaining why this pain wins
-      the opening — grounded in specific signals from this lead
-    - pains_to_defer: pains with high buyer impact but poor service
-      fit, each with a one-line note on how to handle them in conversation
+    A complete PainScores with:
+    - pains: every operational and strategic pain point, each with its
+      description, category, six scores, matching_services, opening_case,
+      worth_opening_with, defer_reason and conversation_note
     - strategic_note: 1-2 sentences on the overall pattern across this
-      lead's pain landscape and what it tells us about their buying moment
+      lead's pain landscape and what it tells us about their buying
+      moment, without naming a pain to lead with
   agent: priority_strategist

@@ -344,7 +344,6 @@ def test_crew_output_file_is_relative_and_survives_crewai_slash_stripping():
         "src/leads_analyzer/crews/researcher_crew/research_crew.py",
         "src/leads_analyzer/crews/pain_points_crew/pain_points_crew.py",
         "src/leads_analyzer/crews/qualification_crew/qualification_crew.py",
-        "src/leads_analyzer/crews/pain_rating_crew/pain_rating_crew.py",
         "src/leads_analyzer/crews/service_matching_crew/service_matching_crew.py",
         "src/leads_analyzer/crews/email_drafter_crew/email_drafter_crew.py",
     ):

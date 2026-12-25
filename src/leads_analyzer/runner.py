@@ -7,13 +7,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from leads_analyzer.events import STEPS, EventHandler, Step
+from leads_analyzer.events import STEPS, EventHandler, Step, StepEvent
 from leads_analyzer.flows.leads_flow import (
     DraftLimits,
     LeadsAnalyzerFlow,
     LeadsFlowState,
     Rewrite,
 )
+from leads_analyzer.lead_pain import choose_service
 from leads_analyzer.paths import use_workspace
 
 __all__ = ["Rewrite", "run_lead"]
@@ -23,6 +24,7 @@ _running = threading.Lock()
 # A person may want a shorter email than the engine writes by itself.
 CHECK_ONLY = DraftLimits(min_words=80, drafts=1)
 REWRITING = DraftLimits(min_words=80, drafts=3)
+ANOTHER_SERVICE = DraftLimits(drafts=3)
 
 
 def run_lead(
@@ -33,6 +35,7 @@ def run_lead(
     earlier: Mapping[Step, Mapping[str, Any]] | None = None,
     check_only: bool = False,
     rewrite: Rewrite | None = None,
+    service: str | None = None,
 ) -> LeadsFlowState:
     """
     Run the whole pipeline and return its final state.
@@ -50,6 +53,10 @@ def run_lead(
     a change, pass `rewrite` with every step before write: up to three drafts are
     written and checked. Both allow emails from 80 words.
 
+    To lead with another service, pass its name from the shortlist as `service`, with
+    every step before write. The new ranking and match are sent as their own `finished`
+    events, marked `chosen`, and a new email is written around them in up to three drafts.
+
     CrewAI saves files relative to the process's working directory, so one
     process can only run one lead at a time. To run several at once, start a
     process for each. A second call while one is running raises RuntimeError.
@@ -58,8 +65,14 @@ def run_lead(
     if set(earlier) != set(STEPS[: len(earlier)]) or "check" in earlier:
         raise ValueError(f"earlier must hold every step before the one to start from, not {[*earlier]}")
     first = STEPS[len(earlier)]
-    if (check_only and first != "check") or (rewrite and first != "write"):
-        raise ValueError("check_only starts from check, and rewrite starts from write.")
+    if (check_only and first != "check") or ((rewrite or service) and first != "write"):
+        raise ValueError("check_only starts from check. rewrite and service start from write.")
+    if sum(map(bool, (check_only, rewrite, service))) > 1:
+        raise ValueError("Pass only one of check_only, rewrite and service.")
+    changed: dict[Step, dict[str, Any]] = {}
+    if service:
+        changed["rank"], changed["match"] = choose_service(service, earlier["rank"], earlier["match"])
+        earlier = {**earlier, **changed}
     if not _running.acquire(blocking=False):
         raise RuntimeError("This process is already running a lead. Start another process.")
     try:
@@ -68,8 +81,15 @@ def run_lead(
             flow.on_event = on_event
             flow.earlier = earlier
             flow.rewrite = rewrite
-            if check_only or rewrite:
-                flow.limits = CHECK_ONLY if check_only else REWRITING
+            if check_only:
+                flow.limits = CHECK_ONLY
+            elif rewrite:
+                flow.limits = REWRITING
+            elif service:
+                flow.limits = ANOTHER_SERVICE
+            for step, data in changed.items():
+                if on_event:
+                    on_event(StepEvent(step, "finished", data=data))
             flow.kickoff(inputs=dict(lead))
             return LeadsFlowState.model_validate(flow.state.model_dump())
     finally:

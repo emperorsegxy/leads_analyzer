@@ -3,7 +3,28 @@ from crewai import Agent, Crew, Process, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
 
-from leads_analyzer.paths import crew_output_file
+
+class ScoredPain(BaseModel):
+    """One pain with the agents' own scores, before any sums."""
+
+    pain: str
+    category: str                   # operational or strategic
+    severity: int                   # these six are 1-10
+    urgency: int
+    cost_of_inaction: int
+    service_fit: int
+    addressability: int
+    competitive_advantage: int
+    matching_services: list[str]
+    opening_case: str               # why naming this pain would start a conversation
+    worth_opening_with: bool
+    defer_reason: str               # empty unless we can't credibly address it
+    conversation_note: str          # how to handle it if raised, empty unless deferred
+
+
+class PainScores(BaseModel):
+    pains: list[ScoredPain]
+    strategic_note: str
 
 
 class RatedPain(BaseModel):
@@ -13,6 +34,12 @@ class RatedPain(BaseModel):
     service_opportunity_score: float  # 1-10, average of service_fit/addressability/competitive_advantage
     priority_score: float           # weighted: (buyer * 0.55) + (opportunity * 0.45)
     matching_services: list[str]
+    urgency: int | None = None      # missing from runs made before it was kept
+
+
+class PassedOverPain(BaseModel):
+    pain: str
+    reason: str                     # which rule kept it from leading
 
 
 class DeferredPain(BaseModel):
@@ -22,10 +49,14 @@ class DeferredPain(BaseModel):
 
 
 class PainPriorityMap(BaseModel):
+    """The step's result. `lead_pain.rank_pains` works it out from the agents' scores."""
+
     ranked_pain_points: list[RatedPain]
     lead_pain: RatedPain
     lead_pain_reasoning: str
     pains_to_defer: list[DeferredPain]
+    # Pains with a higher priority than the lead pain.
+    passed_over: list[PassedOverPain] = []
     strategic_note: str
 
 
@@ -79,8 +110,7 @@ class PainRatingCrew:
     def pain_priority_task(self) -> Task:
         return Task(
             config=self.tasks_config["pain_priority_task"],  # type: ignore[index]
-            output_pydantic=PainPriorityMap,
-            output_file=crew_output_file("pain_priority_map.md"),
+            output_pydantic=PainScores,
         )
 
     @crew
