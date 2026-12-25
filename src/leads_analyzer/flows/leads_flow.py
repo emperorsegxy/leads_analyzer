@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -6,13 +7,16 @@ from pydantic import BaseModel, Field
 from crewai.flow import Flow, listen, start
 
 from leads_analyzer.catalogue import format_catalogue_for_prompt
-from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import EmailDrafterCrew
+from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import EmailDrafterCrew, OutreachEmail
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import EmailValidatorCrew
-from leads_analyzer.crews.pain_points_crew.pain_points_crew import PainPointsCrew
-from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainRatingCrew
-from leads_analyzer.crews.qualification_crew.qualification_crew import QualificationCrew
+from leads_analyzer.crews.pain_points_crew.pain_points_crew import BuyerPainProfile, PainPointsCrew
+from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainPriorityMap, PainRatingCrew
+from leads_analyzer.crews.qualification_crew.qualification_crew import LeadScore, QualificationCrew
 from leads_analyzer.crews.researcher_crew.research_crew import ResearchCrew
-from leads_analyzer.crews.service_matching_crew.service_matching_crew import ServiceMatchingCrew
+from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
+    ServiceMatchingCrew,
+    ServiceRecommendation,
+)
 from leads_analyzer.env import load_env, missing_runtime_keys, resolve_sender
 from leads_analyzer.events import EventHandler, Step, StepEvent
 from leads_analyzer.evidence import (
@@ -52,6 +56,10 @@ from leads_analyzer.signal_recency import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Tries before an AI call fails. The waits between them grow to eight seconds, so
+# this rides out about a minute without internet. The usual two last a second.
+CONNECTION_RETRIES = 12
 
 
 class LeadsFlowState(BaseModel):
@@ -142,6 +150,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     """
 
     on_event: EventHandler | None = None
+    # Results of steps an earlier run finished. Those steps are used, not run.
+    earlier: Mapping[Step, Mapping[str, Any]] = {}
 
     def _emit(self, step: Step, state: str, attempt: int | None = None, **data: Any) -> None:
         """Report progress. A handler that fails is logged and never stops the run."""
@@ -165,6 +175,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 self._emit(step, "agent_done", attempt, **tasks[done])
             done += 1
 
+        for agent in crew.agents:
+            _wait_through_drops(agent.llm)
         crew.task_callback = task_done
         self._emit(step, "started", attempt, tasks=tasks)
         result = crew.kickoff(inputs=inputs)
@@ -259,6 +271,11 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             self.state.today = today_iso()
         print(f"      As-of date: {self.state.today}")
 
+        if research := self.earlier.get("research"):
+            print("\n[1/7] Using the research from an earlier run.")
+            self._use_research(research)
+            return
+
         print(f"\n[1/7] Researching {self.state.company_name}...")
         result = self._run_crew("research", ResearchCrew().crew(), {
             "company_name": self.state.company_name,
@@ -303,17 +320,19 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             today=self.state.today,
             research_corpus=corpus,
         )
-        self.state.research_report = quality.report
-        self.state.recent_signals = quality.recent_signals
-        self.state.citation_notes = quality.citation_notes
-        self.state.fact_conflicts = quality.fact_conflicts
-        self.state.recency_notes = quality.recency_notes
-        self.state.contact_title_check = contact_title_check_notes(
-            lead, quality.report, quality.recent_signals
+        self._use_research(
+            {
+                "report": quality.report,
+                "recent_signals": quality.recent_signals,
+                "citation_notes": quality.citation_notes,
+                "fact_conflicts": quality.fact_conflicts,
+                "recency_notes": quality.recency_notes,
+                "contact_title_check": contact_title_check_notes(
+                    lead, quality.report, quality.recent_signals
+                ),
+            }
         )
         self.state.today = quality.today or self.state.today
-        report_path = output_dir() / "research_report.md"
-        report_path.write_text(quality.report, encoding="utf-8")
         print("      Research complete. Recent signals discovered.")
         print(f"      Signals: {self.state.recent_signals[:120]}...")
         if quality.conflicts or quality.contradictions:
@@ -330,15 +349,29 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             contact_title_check=self.state.contact_title_check,
         )
 
+    def _use_research(self, data: Mapping[str, Any]) -> None:
+        self.state.research_report = data["report"]
+        self.state.recent_signals = data["recent_signals"]
+        self.state.citation_notes = data["citation_notes"]
+        self.state.fact_conflicts = data["fact_conflicts"]
+        self.state.recency_notes = data["recency_notes"]
+        self.state.contact_title_check = data["contact_title_check"]
+        (output_dir() / "research_report.md").write_text(data["report"], encoding="utf-8")
+
     @listen(research_lead)
     def qualify_lead(self):
         print(f"\n[2/7] Qualifying {self.state.company_name} (threshold: {self.state.threshold})...")
-        inputs = research_inputs(self.state)
-        inputs["research_report"] = report_for_downstream(self.state.research_report)
-        result = self._run_crew("qualify", QualificationCrew().crew(), inputs)
-        score = result.pydantic
-        if score is None:
-            raise RuntimeError("Qualification crew did not return a structured LeadScore.")
+        earlier = self.earlier.get("qualify")
+        if earlier:
+            print("      Using the results from an earlier run.")
+            score = LeadScore.model_validate(earlier)
+        else:
+            inputs = research_inputs(self.state)
+            inputs["research_report"] = report_for_downstream(self.state.research_report)
+            result = self._run_crew("qualify", QualificationCrew().crew(), inputs)
+            score = result.pydantic
+            if score is None:
+                raise RuntimeError("Qualification crew did not return a structured LeadScore.")
 
         total = qualification_total(score)
         qualified = is_qualified(score, self.state.threshold)
@@ -350,17 +383,18 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             print(f"      Qualified — score {total}/100.")
         else:
             print(f"      Did not qualify — score {total}/100. Pipeline stops here.")
-        self._emit(
-            "qualify",
-            "finished",
-            # The recomputed total and the lead's own threshold, not the model's copies.
-            **{
-                **score.model_dump(),
-                "total_score": total,
-                "threshold": self.state.threshold,
-                "qualified": qualified,
-            },
-        )
+        if not earlier:
+            self._emit(
+                "qualify",
+                "finished",
+                # The recomputed total and the lead's own threshold, not the model's copies.
+                **{
+                    **score.model_dump(),
+                    "total_score": total,
+                    "threshold": self.state.threshold,
+                    "qualified": qualified,
+                },
+            )
 
     @listen(qualify_lead)
     def analyze_pain_points(self):
@@ -368,22 +402,27 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             return
 
         print(f"\n[3/7] Analyzing pain points for {self.state.company_name}...")
-        inputs = research_inputs(self.state)
-        inputs["research_report"] = report_for_downstream(self.state.research_report)
-        result = self._run_crew("pains", PainPointsCrew().crew(), inputs)
-        profile = result.pydantic
-        if profile is None:
-            raise RuntimeError("Pain points crew did not return a structured BuyerPainProfile.")
-        profile = sanitize_pain_profile(
-            profile,
-            self.state.research_report,
-            self.state.recent_signals,
-            lead={
-                "contact_name": self.state.contact_name,
-                "contact_title": self.state.contact_title,
-            },
-            title_check=self.state.contact_title_check,
-        )
+        earlier = self.earlier.get("pains")
+        if earlier:
+            print("      Using the results from an earlier run.")
+            profile = BuyerPainProfile.model_validate(earlier)
+        else:
+            inputs = research_inputs(self.state)
+            inputs["research_report"] = report_for_downstream(self.state.research_report)
+            result = self._run_crew("pains", PainPointsCrew().crew(), inputs)
+            profile = result.pydantic
+            if profile is None:
+                raise RuntimeError("Pain points crew did not return a structured BuyerPainProfile.")
+            profile = sanitize_pain_profile(
+                profile,
+                self.state.research_report,
+                self.state.recent_signals,
+                lead={
+                    "contact_name": self.state.contact_name,
+                    "contact_title": self.state.contact_title,
+                },
+                title_check=self.state.contact_title_check,
+            )
 
         self.state.buyer_context = profile.buyer_context
         self.state.primary_trigger = profile.primary_trigger
@@ -396,7 +435,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             profile.strategic_pain_points, "driver"
         )
         print("      Pain point analysis complete.")
-        self._emit("pains", "finished", **profile.model_dump())
+        if not earlier:
+            self._emit("pains", "finished", **profile.model_dump())
 
     @listen(analyze_pain_points)
     def rate_pain_points(self):
@@ -404,18 +444,24 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             return
 
         print("\n[4/7] Rating and prioritising pain points...")
-        inputs = research_inputs(self.state)
-        inputs["research_report"] = report_for_downstream(self.state.research_report)
-        inputs.update({
-            "buyer_context": self.state.buyer_context,
-            "primary_trigger": self.state.primary_trigger,
-            "operational_pain_points": self.state.operational_pain_points,
-            "strategic_pain_points": self.state.strategic_pain_points,
-        })
-        result = self._run_crew("rank", PainRatingCrew().crew(), inputs)
-        priority_map = result.pydantic
-        if priority_map is None:
-            raise RuntimeError("Pain rating crew did not return a structured PainPriorityMap.")
+        earlier = self.earlier.get("rank")
+        if earlier:
+            print("      Using the results from an earlier run.")
+            priority_map = PainPriorityMap.model_validate(earlier)
+        else:
+            inputs = research_inputs(self.state)
+            inputs["research_report"] = report_for_downstream(self.state.research_report)
+            inputs.update({
+                "buyer_context": self.state.buyer_context,
+                "primary_trigger": self.state.primary_trigger,
+                "operational_pain_points": self.state.operational_pain_points,
+                "strategic_pain_points": self.state.strategic_pain_points,
+            })
+            result = self._run_crew("rank", PainRatingCrew().crew(), inputs)
+            priority_map = result.pydantic
+            if priority_map is None:
+                raise RuntimeError("Pain rating crew did not return a structured PainPriorityMap.")
+
         lead = priority_map.lead_pain
 
         self.state.lead_pain = (
@@ -430,7 +476,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             for item in (priority_map.pains_to_defer or [])
         )
         print(f"      Lead pain identified: {lead.pain[:60]}...")
-        self._emit("rank", "finished", **priority_map.model_dump())
+        if not earlier:
+            self._emit("rank", "finished", **priority_map.model_dump())
 
     @listen(rate_pain_points)
     def match_services(self):
@@ -438,37 +485,42 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             return
 
         print("\n[5/7] Matching services to lead pain...")
-        inputs = research_inputs(self.state)
-        inputs["research_report"] = report_for_downstream(self.state.research_report)
-        inputs.update({
-            "primary_trigger": self.state.primary_trigger,
-            "operational_pain_points": self.state.operational_pain_points,
-            "strategic_pain_points": self.state.strategic_pain_points,
-            "buyer_context": self.state.buyer_context,
-            "messaging_angle": self.state.messaging_angle,
-            "lead_pain": self.state.lead_pain,
-            "lead_pain_reasoning": self.state.lead_pain_reasoning,
-        })
-        result = self._run_crew("match", ServiceMatchingCrew().crew(), inputs)
-        recommendation = result.pydantic
-        if recommendation is None:
-            raise RuntimeError("Service matching crew did not return a structured ServiceRecommendation.")
+        earlier = self.earlier.get("match")
+        if earlier:
+            print("      Using the results from an earlier run.")
+            recommendation = ServiceRecommendation.model_validate(earlier)
+        else:
+            inputs = research_inputs(self.state)
+            inputs["research_report"] = report_for_downstream(self.state.research_report)
+            inputs.update({
+                "primary_trigger": self.state.primary_trigger,
+                "operational_pain_points": self.state.operational_pain_points,
+                "strategic_pain_points": self.state.strategic_pain_points,
+                "buyer_context": self.state.buyer_context,
+                "messaging_angle": self.state.messaging_angle,
+                "lead_pain": self.state.lead_pain,
+                "lead_pain_reasoning": self.state.lead_pain_reasoning,
+            })
+            result = self._run_crew("match", ServiceMatchingCrew().crew(), inputs)
+            recommendation = result.pydantic
+            if recommendation is None:
+                raise RuntimeError("Service matching crew did not return a structured ServiceRecommendation.")
 
-        report = self.state.research_report
-        recommendation.lead_with_pitch = sanitize_recommendation_text(
-            recommendation.lead_with_pitch, report
-        )
-        recommendation.recommendation_reasoning = sanitize_recommendation_text(
-            recommendation.recommendation_reasoning, report
-        )
-        if text_reuses_excluded_claim(recommendation.headline_service.rationale, report):
-            recommendation.headline_service.rationale = sanitize_recommendation_text(
-                recommendation.headline_service.rationale, report
+            report = self.state.research_report
+            recommendation.lead_with_pitch = sanitize_recommendation_text(
+                recommendation.lead_with_pitch, report
             )
-        if text_reuses_excluded_claim(recommendation.headline_service.pain_addressed, report):
-            recommendation.headline_service.pain_addressed = sanitize_recommendation_text(
-                recommendation.headline_service.pain_addressed, report
+            recommendation.recommendation_reasoning = sanitize_recommendation_text(
+                recommendation.recommendation_reasoning, report
             )
+            if text_reuses_excluded_claim(recommendation.headline_service.rationale, report):
+                recommendation.headline_service.rationale = sanitize_recommendation_text(
+                    recommendation.headline_service.rationale, report
+                )
+            if text_reuses_excluded_claim(recommendation.headline_service.pain_addressed, report):
+                recommendation.headline_service.pain_addressed = sanitize_recommendation_text(
+                    recommendation.headline_service.pain_addressed, report
+                )
 
         self.state.headline_service = recommendation.headline_service.service_name
         self.state.lead_with_pitch = recommendation.lead_with_pitch
@@ -482,7 +534,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             f"- {item}" for item in (recommendation.services_to_avoid or [])
         )
         print(f"      Headline service: {self.state.headline_service}")
-        self._emit("match", "finished", **recommendation.model_dump())
+        if not earlier:
+            self._emit("match", "finished", **recommendation.model_dump())
 
     def _email_drafter_inputs(
         self,
@@ -594,26 +647,33 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         out = output_dir()
 
         while True:
-            print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — drafting...")
-            draft_result = self._run_crew(
-                "write",
-                EmailDrafterCrew().crew(),
-                self._email_drafter_inputs(rewrite_feedback, blocking_issues, positive_notes),
-                iteration,
-            )
-            email = draft_result.pydantic
-            if email is None:
-                raise RuntimeError("Email drafter crew did not return a structured OutreachEmail.")
+            # An earlier draft goes straight to the checks, as the first attempt.
+            earlier = self.earlier.get("write") if iteration == 1 else None
+            if earlier:
+                print("         Checking the draft from an earlier run.")
+                email = OutreachEmail.model_validate(earlier)
+            else:
+                print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — drafting...")
+                draft_result = self._run_crew(
+                    "write",
+                    EmailDrafterCrew().crew(),
+                    self._email_drafter_inputs(rewrite_feedback, blocking_issues, positive_notes),
+                    iteration,
+                )
+                email = draft_result.pydantic
+                if email is None:
+                    raise RuntimeError("Email drafter crew did not return a structured OutreachEmail.")
             email.word_count = email_body_word_count(
                 email.body,
                 (self.state.sender_name, self.state.sender_title, self.state.sender_company),
             )
-            self._emit(
-                "write",
-                "finished",
-                iteration,
-                **{**email.model_dump(), "body": _normalise_dashes(email.body)},
-            )
+            if not earlier:
+                self._emit(
+                    "write",
+                    "finished",
+                    iteration,
+                    **{**email.model_dump(), "body": _normalise_dashes(email.body)},
+                )
 
             print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — validating...")
             validation_result = self._run_crew(
@@ -842,6 +902,17 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         print("  Saved: output/lead_summary.md")
         self._archive_current_run()
         print()
+
+
+def _wait_through_drops(llm: Any) -> None:
+    """Makes an agent's model keep trying while the connection is away."""
+    if not hasattr(llm, "max_retries"):
+        return
+    llm.max_retries = CONNECTION_RETRIES
+    # CrewAI makes the connection with the agent, before this can change it.
+    client = getattr(llm, "_client", None)
+    if hasattr(client, "max_retries"):
+        client.max_retries = CONNECTION_RETRIES
 
 
 def _format_validation_markdown(

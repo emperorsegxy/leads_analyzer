@@ -82,6 +82,8 @@ state = run_lead(
 ```
 
 - **Progress:** each step (`research`, `qualify`, `pains`, `rank`, `match`, `write`, `check`) sends `started`, one `agent_done` per agent task, then `finished` with its results in `event.data`. Write and check repeat for each draft, numbered by `event.attempt`; `state.email_iteration` is the draft that was kept. If your handler raises, the error is logged and the run carries on.
+- **Starting part of the way through:** pass `earlier={"research": data, "qualify": data}` with the `event.data` of each finished step from a previous run, and the flow carries on from the next one. To start from the checks, include the draft to check.
+- **Connection drops:** an AI call that can't connect is tried for about a minute, and the agent repeats that twice, before the run fails.
 - **Files:** everything the run writes stays inside `workspace`. Give each run its own.
 - **Several runs at once:** start one process per run. CrewAI saves files relative to the process's working directory, so a second `run_lead` in the same process is refused.
 - **Sender:** a `sender_name` in the lead replaces the whole `.env` signature, so a missing title stays blank rather than borrowing someone else's. `sender_company` still falls back to `.env`.

@@ -2,8 +2,10 @@
 
 from types import SimpleNamespace
 
+import json
+
 import pytest
-from crewai import Agent, BaseLLM, Crew, Task
+from crewai import LLM, Agent, BaseLLM, Crew, Task
 
 from leads_analyzer import paths
 from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import OutreachEmail
@@ -14,7 +16,8 @@ from leads_analyzer.crews.qualification_crew.qualification_crew import LeadScore
 from leads_analyzer.crews.researcher_crew.research_crew import RecentSignals
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import ServiceRecommendation
 from leads_analyzer.env import resolve_sender
-from leads_analyzer.flows.leads_flow import LeadsAnalyzerFlow
+from leads_analyzer.events import STEPS
+from leads_analyzer.flows.leads_flow import CONNECTION_RETRIES, LeadsAnalyzerFlow, _normalise_dashes
 from leads_analyzer.runner import run_lead
 
 LEAD = {
@@ -303,3 +306,88 @@ def test_agent_progress_comes_from_crewai_itself():
         ("agent_done", 3, "Reader"),
         ("agent_done", 3, "Writer"),
     ]
+
+
+def _finished(events):
+    """What each step found, after a trip through a database. The first draft is kept."""
+    data = {}
+    for event in events:
+        if event.state == "finished":
+            data.setdefault(event.step, json.loads(json.dumps(event.data)))
+    return data
+
+
+@pytest.mark.parametrize("start", STEPS[1:])
+def test_a_run_can_start_from_any_step(fake_crews, tmp_path, start):
+    seen = fake_crews()
+    events = []
+    full = run_lead(LEAD, workspace=tmp_path / "full", on_event=events.append)
+    asked = {name: dict(inputs) for name, inputs in seen.items()}
+    found = _finished(events)
+    before = STEPS[: STEPS.index(start)]
+
+    seen = fake_crews()
+    again = []
+    state = run_lead(
+        LEAD,
+        workspace=tmp_path / "again",
+        on_event=again.append,
+        earlier={step: found[step] for step in before},
+    )
+    # Only the later steps ran, and they were given exactly what a full run gives them.
+    assert {event.step for event in again} == set(STEPS[STEPS.index(start) :])
+    # A saved draft has its dashes tidied, which also changes its word count.
+    for checked in (seen["validation_verdict_task"], asked["validation_verdict_task"]):
+        checked["email_body"] = _normalise_dashes(checked["email_body"])
+        del checked["word_count"]
+    assert seen == {name: asked[name] for name in seen}
+    assert len(seen) == len(STEPS) - len(before)
+    # Everything but the token counts and which run it was is the same.
+    ignore = {"id", "email_word_count", *(f"total_{x}" for x in ("prompt_tokens", "completion_tokens", "tokens", "requests"))}
+    assert state.model_dump(exclude=ignore) == full.model_dump(exclude=ignore)
+
+
+def test_an_earlier_draft_that_fails_is_rewritten(fake_crews, tmp_path):
+    fake_crews(passes_on=2)
+    events = []
+    run_lead(LEAD, workspace=tmp_path / "full", on_event=events.append)
+    found = _finished(events)
+    del found["check"]
+
+    fake_crews(passes_on=2)
+    again = []
+    run_lead(LEAD, workspace=tmp_path / "again", on_event=again.append, earlier=found)
+    assert [e for e in _outline(again) if e[1] == "finished"] == [
+        ("check", "finished", 1),
+        ("write", "finished", 2),
+        ("check", "finished", 2),
+    ]
+
+
+@pytest.mark.parametrize(("mark", "qualified"), [(45, True), (60, False)])
+def test_an_earlier_score_is_held_to_the_new_pass_mark(fake_crews, tmp_path, mark, qualified):
+    fake_crews(score=50)
+    events = []
+    run_lead({**LEAD, "threshold": 60}, workspace=tmp_path / "first", on_event=events.append)
+    state = run_lead(
+        {**LEAD, "threshold": mark}, workspace=tmp_path / "again", earlier=_finished(events)
+    )
+    assert (state.qualified, bool(state.email_body)) == (qualified, qualified)
+
+
+@pytest.mark.parametrize("earlier", [{"qualify": {}}, {"research": {}, "pains": {}}, dict.fromkeys(STEPS, {})])
+def test_earlier_steps_must_have_no_gaps(tmp_path, earlier):
+    with pytest.raises(ValueError, match="every step before"):
+        run_lead(LEAD, workspace=tmp_path, earlier=earlier)
+
+
+@pytest.mark.parametrize("model", ["gpt-4o-mini", "deepseek/deepseek-v4-flash"])
+def test_agents_keep_trying_while_the_connection_is_away(monkeypatch, model):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    agent = Agent(role="Reader", goal="g", backstory="b", llm=LLM(model=model))
+    task = Task(name="t", description="d", expected_output="o", agent=agent)
+    monkeypatch.setattr(Crew, "kickoff", lambda self, inputs=None: SimpleNamespace(token_usage=None))
+    LeadsAnalyzerFlow()._run_crew("research", Crew(agents=[agent], tasks=[task]), {})
+    # The connection CrewAI really uses, not just the setting.
+    assert agent.llm._get_sync_client().max_retries == CONNECTION_RETRIES
