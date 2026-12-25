@@ -15,6 +15,7 @@ EMAILS = {
     "quotes": ("Hi P,\n\nIt said “structured pathways.” I looked.\n\nBest,\nT", 2, "Best,\nT"),
     "titles": ("Hi Dr. Shah,\n\nDr. Obi spoke. Mr. Ade replied.\n\nBest,\nT", 2, "Best,\nT"),
     "link first": ("Hi P,\n\nOne. [Two](https://a.example/x) is linked.\n\nBest,\nT", 2, "Best,\nT"),
+    "thanks, unfinished": ("Hi P,\n\nOne.\n\nThanks so much for your time\n\nBest, T", 2, "Best, T"),
     "thanks as a line": ("Hi P,\n\nOne.\n\nThanks for reading this far.\n\nThanks,\nT", 2, "Thanks,\nT"),
     "thanks inside": ("Hi P,\n\nBest practice says this. More.\n\nBest,\nT", 2, "Best,\nT"),
 }

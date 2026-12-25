@@ -44,9 +44,9 @@ def split_email(body: str, sender_name: str = "") -> EmailParts:
         email.greeting = parts.pop(0)
     for i, part in enumerate(parts):
         first = part.splitlines()[0]
-        # "Thanks for reading this far." is part of the message, not the end of it.
-        sentence = first.endswith((".", "?")) and len(first.split()) > 2
-        closes = CLOSER.match(part) and len(part.split()) < 20 and not sentence
+        # "Best, Tobi" ends an email. "Thanks for reading this far" is part of the message.
+        short = len(first.split()) <= (2 if first.endswith((".", "?")) else 4)
+        closes = CLOSER.match(part) and len(part.split()) < 20 and (short or first.endswith(","))
         # Some drafts end with just the name, without "Best," before it.
         if i and (closes or (sender_name and part.startswith(sender_name))):
             email.sign_off = "\n\n".join(parts[i:])
