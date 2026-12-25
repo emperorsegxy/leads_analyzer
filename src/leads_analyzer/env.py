@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -42,6 +44,19 @@ def sender_identity() -> dict[str, str]:
         "sender_title": os.getenv("SENDER_TITLE", "").strip(),
         "sender_company": os.getenv("SENDER_COMPANY", "").strip() or "3GS Network",
     }
+
+
+def resolve_sender(given: Mapping[str, Any]) -> dict[str, str]:
+    """
+    The sender for one run. A named sender keeps only their own details, so
+    one person's email is never signed with another person's job title.
+    """
+    default = sender_identity()
+    sender = {key: str(given.get(key) or "").strip() for key in default}
+    if not sender["sender_name"]:
+        return {key: sender[key] or default[key] for key in default}
+    sender["sender_company"] = sender["sender_company"] or default["sender_company"]
+    return sender
 
 
 def env_file_hint() -> Path:

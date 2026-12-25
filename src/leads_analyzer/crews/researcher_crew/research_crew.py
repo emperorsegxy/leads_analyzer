@@ -2,8 +2,8 @@ from pydantic import BaseModel
 from crewai import Agent, Crew, Process, Task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
-from crewai_tools import ScrapeWebsiteTool
 
+from leads_analyzer.page_tool import GuardedScrapeTool
 from leads_analyzer.paths import crew_output_file
 from leads_analyzer.research_quality import research_report_citation_guardrail
 from leads_analyzer.search_tool import GuardedSerperTool
@@ -27,7 +27,7 @@ class ResearchCrew:
     def lead_researcher(self) -> Agent:
         return Agent(
             config=self.agents_config["lead_researcher"],  # type: ignore[index]
-            tools=[GuardedSerperTool(), ScrapeWebsiteTool()],
+            tools=[GuardedSerperTool(), GuardedScrapeTool()],
             verbose=True,
             inject_date=True,
         )
@@ -36,7 +36,7 @@ class ResearchCrew:
     def financial_analyst(self) -> Agent:
         return Agent(
             config=self.agents_config["financial_analyst"],  # type: ignore[index]
-            tools=[GuardedSerperTool(), ScrapeWebsiteTool()],
+            tools=[GuardedSerperTool(), GuardedScrapeTool()],
             verbose=True,
             inject_date=True,
         )
@@ -45,7 +45,7 @@ class ResearchCrew:
     def services_analyst(self) -> Agent:
         return Agent(
             config=self.agents_config["services_analyst"],  # type: ignore[index]
-            tools=[GuardedSerperTool(), ScrapeWebsiteTool()],
+            tools=[GuardedSerperTool(), GuardedScrapeTool()],
             verbose=True,
             inject_date=True,
         )
