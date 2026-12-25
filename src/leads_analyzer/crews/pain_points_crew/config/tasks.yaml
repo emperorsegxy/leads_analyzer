@@ -120,6 +120,13 @@ operational_pain_task:
       it is inferred — do not mark something as observed just because it
       sounds plausible. Speculative claims such as leads going unworked
       or no single owner are inferred unless a sourced URL states them.
+      A negative or absence claim — "no standardised ...", "no public
+      evidence ...", "lacks ..." — is Observed only when the cited
+      research line itself states that absence. Otherwise mark it
+      inferred. Do not introduce operational specifics such as intake
+      workflows, eligibility criteria, underwriting steps, KPIs, or
+      "this quarter" unless those specifics appear in the cited research
+      line. If the pain adds those details, it is inferred.
 
     OUR SERVICE CATALOGUE
     {service_catalogue}
@@ -195,7 +202,9 @@ strategic_pain_task:
           directly stated. Describe what you inferred from and why
           the inference holds.
       If you cannot name a specific public signal with a supporting URL,
-      it is inferred.
+      it is inferred. A negative or absence claim is Observed only when
+      the cited research line itself states that absence. Do not add
+      operational specifics that the cited line does not state.
 
     OUR SERVICE CATALOGUE
     {service_catalogue}
@@ -230,7 +239,9 @@ pain_points_synthesis_task:
     tied to sourced signals that carry a supporting URL. If a pain
     rests on an unverified report line, a disputed lead field, a
     publication name without a URL, or an inference, mark it inferred.
-    Never label an inference Observed. Drop any pain that reuses a
+    Never label an inference Observed. Absence claims and operational
+    specifics that the cited research line does not state stay inferred.
+    Drop any pain that reuses a
     claim tagged [not this company]. Identify the single most urgent pain — the one most
     likely to make this buyer pick up the phone or reply to an email
     today. primary_trigger must rest on a sourced signal dated within 12

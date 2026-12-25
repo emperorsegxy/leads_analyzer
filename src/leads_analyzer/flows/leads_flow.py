@@ -19,7 +19,15 @@ from leads_analyzer.evidence import (
     sender_matches_company_person,
     text_reuses_excluded_claim,
 )
-from leads_analyzer.paths import clear_run_outputs, ensure_project_cwd, output_dir
+from leads_analyzer.paths import (
+    archive_run_outputs,
+    build_run_meta,
+    clear_run_outputs,
+    ensure_project_cwd,
+    git_commit_sha,
+    lead_payload_from_mapping,
+    output_dir,
+)
 from leads_analyzer.pipeline_logic import (
     MAX_EMAIL_ITERATIONS,
     email_passes,
@@ -114,6 +122,9 @@ class LeadsFlowState(BaseModel):
     total_tokens: int = 0
     total_requests: int = 0
 
+    # Snapshot of the inbound lead, kept after research overwrites recent_signals.
+    lead_input_payload: dict = Field(default_factory=dict)
+
 
 class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     """
@@ -140,6 +151,43 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             self.state.sender_title = identity["sender_title"]
         if not self.state.sender_company:
             self.state.sender_company = identity["sender_company"]
+
+    def _lead_payload(self) -> dict:
+        return lead_payload_from_mapping(
+            {
+                "company_name": self.state.company_name,
+                "company_website": self.state.company_website,
+                "contact_name": self.state.contact_name,
+                "contact_title": self.state.contact_title,
+                "industry": self.state.industry,
+                "employee_count": self.state.employee_count,
+                "annual_revenue": self.state.annual_revenue,
+                "location": self.state.location,
+                "funding_stage": self.state.funding_stage,
+                "recent_signals": self.state.recent_signals,
+                "notes": self.state.notes,
+                "threshold": self.state.threshold,
+            }
+        )
+
+    def _archive_current_run(self) -> Path:
+        email_reached = bool(self.state.qualified and self.state.email_iteration)
+        meta = build_run_meta(
+            lead=self.state.lead_input_payload or self._lead_payload(),
+            qualified=self.state.qualified,
+            qualification_score=self.state.qualification_total_score,
+            qualification_threshold=self.state.threshold,
+            recommended_service=self.state.headline_service if self.state.qualified else "",
+            email_passed=self.state.email_passed if email_reached else None,
+            email_iteration=self.state.email_iteration if email_reached else None,
+            commit_sha=git_commit_sha(),
+        )
+        archive = archive_run_outputs(
+            company_name=self.state.company_name,
+            meta=meta,
+        )
+        print(f"      Archived run to {archive}")
+        return archive
 
     def _load_service_catalogue(self) -> None:
         """Use the caller's catalogue when supplied, otherwise the full 3GS catalogue."""
@@ -171,6 +219,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         self._load_service_catalogue()
         print(f"\n      Service catalogue source: {self.state.catalogue_source}")
+        self.state.lead_input_payload = self._lead_payload()
 
         if not self.state.today:
             self.state.today = today_iso()
@@ -651,6 +700,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             )
             print("\nLead disqualified. Report saved to output/disqualified.md")
             print(cost_summary)
+            self._archive_current_run()
             return
 
         validation_note = (
@@ -717,7 +767,9 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         print(cost_summary)
         print(f"{'='*60}\n")
         print("  Saved: output/outreach_email.md")
-        print("  Saved: output/lead_summary.md\n")
+        print("  Saved: output/lead_summary.md")
+        self._archive_current_run()
+        print()
 
 
 def _format_validation_markdown(

@@ -41,6 +41,14 @@ QUALITY_HEADING = "## Research Quality Checks"
 
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+", re.IGNORECASE)
 SOURCE_TAG_RE = re.compile(r"\[source:\s*([^\]]+)\]", re.IGNORECASE)
+EMPTY_SOURCE_TAG_RE = re.compile(
+    r"\[source:\s*(?:\[\s*\]|\s*)\]",
+    re.IGNORECASE,
+)
+UNUSABLE_SOURCE_LABEL_RE = re.compile(
+    r"^(?:\[+|\]+|\[\]|\[missing url\]|-|none recorded)$",
+    re.IGNORECASE,
+)
 UNVERIFIED_TAG_RE = re.compile(r"\[unverified(?::[^\]]*)?\]", re.IGNORECASE)
 INFERENCE_TAG_RE = re.compile(r"\[inference(?::[^\]]*)?\]", re.IGNORECASE)
 PLACEHOLDER_SOURCE_RE = re.compile(
@@ -260,25 +268,53 @@ def _as_mapping(lead: Any) -> dict[str, str]:
     return data
 
 
+def _clean_extracted_url(raw: str) -> str:
+    cleaned = (raw or "").strip()
+    cleaned = re.split(r"\[source:", cleaned, maxsplit=1, flags=re.IGNORECASE)[0]
+    cleaned = cleaned.rstrip(".,;:)]}>\"'")
+    if not re.match(r"https?://[^/\s]+", cleaned, re.IGNORECASE):
+        return ""
+    return cleaned
+
+
+def usable_source_label(label: str) -> bool:
+    text = (label or "").strip()
+    if not text or UNUSABLE_SOURCE_LABEL_RE.match(text):
+        return False
+    if re.fullmatch(r"[\[\]\(\)\{\}\-.,;:\s]+", text):
+        return False
+    if "[source:" in text.lower():
+        return False
+    if text.lower().startswith("http") and not _clean_extracted_url(text):
+        return False
+    return True
+
+
 def extract_urls(text: str) -> list[str]:
     found: list[str] = []
     for match in URL_RE.findall(text or ""):
-        cleaned = match.rstrip(".,;:)")
-        if cleaned not in found:
+        cleaned = _clean_extracted_url(match)
+        if cleaned and cleaned not in found:
             found.append(cleaned)
-    return found
+    kept: list[str] = []
+    for url in found:
+        if any(other != url and other.startswith(url) for other in found):
+            continue
+        kept.append(url)
+    return kept
 
 
 def extract_source_labels(text: str) -> list[str]:
     """Distinct sources: one entry per URL, plus named sources without a URL."""
     labels: list[str] = []
     text = PLACEHOLDER_SOURCE_RE.sub("", text or "")
+    text = EMPTY_SOURCE_TAG_RE.sub("", text)
     for match in SOURCE_TAG_RE.findall(text):
         label = match.strip()
         urls = extract_urls(label)
         candidates = urls or ([label] if label else [])
         for candidate in candidates:
-            if candidate not in labels:
+            if usable_source_label(candidate) and candidate not in labels:
                 labels.append(candidate)
     for url in extract_urls(text):
         if url not in labels:
@@ -308,11 +344,20 @@ def normalize_report_markup(report: str) -> str:
     for line in (report or "").splitlines():
         if CODE_FENCE_RE.match(line) or EMPTY_BULLET_RE.match(line):
             continue
+        stripped = line.strip()
+        if stripped in {"- [", "- [missing URL]", "- []", "[", "- [missing URL] [missing URL]"}:
+            continue
+        if re.match(r"^[-*]\s*\[\s*$", stripped):
+            continue
         if TAG_ONLY_LINE_RE.match(line) and not line_has_source(line):
             continue
+        line = EMPTY_SOURCE_TAG_RE.sub("", line)
         line = PLACEHOLDER_SOURCE_RE.sub("[unverified]", line)
         line = clean_source_unverified_tags(line)
         line = re.sub(r"(\[unverified\])(\s*\[unverified\])+", r"\1", line, flags=re.IGNORECASE)
+        line = re.sub(r"\s{2,}", " ", line).rstrip()
+        if not line.strip() or line.strip() in {"-", "*"}:
+            continue
         out.append(line)
     return "\n".join(out).rstrip() + ("\n" if report else "")
 
@@ -849,6 +894,127 @@ NON_PERSON_TOKENS = {
     "september", "october", "november", "december", "service", "relevant",
     "signals", "research", "quality", "checks", "overview", "presence",
 }
+LOCATION_CONTEXT_RE = re.compile(
+    r"\b(?:based in|headquartered in|located in|offices? in|"
+    r"headquarters(?:\s+location)?|hq(?:\s+location)?|geographic presence|"
+    r"location)\b",
+    re.IGNORECASE,
+)
+LOCATION_PREPOSITION_RE = re.compile(
+    r"\b(?:in|at|from|near)\s+$",
+    re.IGNORECASE,
+)
+NON_ROLE_TITLE_RE = re.compile(
+    r"\b(?:product|products|programme|program|offering|platform|"
+    r"mortgage|service line|parent(?:\s+company)?)\b|[®™]",
+    re.IGNORECASE,
+)
+ROLE_WORD_RE = re.compile(
+    r"\b(?:director|officer|manager|head|lead|founder|president|"
+    r"chair(?:man|woman|person)?|partner|vp|vice\s+president|executive|"
+    r"ceo|cfo|coo|cto|cmo)\b",
+    re.IGNORECASE,
+)
+HYPHENATED_NAME_TAIL_RE = re.compile(r"(?:-[A-Z][A-Za-z]+)+")
+
+
+class _NameSpan:
+    def __init__(self, start: int, end: int, person: str):
+        self._start = start
+        self._end = end
+        self.person = person
+
+    def start(self) -> int:
+        return self._start
+
+    def end(self) -> int:
+        return self._end
+
+
+def _looks_like_role_title(title: str) -> bool:
+    text = (title or "").strip()
+    if not text:
+        return False
+    if NON_ROLE_TITLE_RE.search(text) and not TITLE_PHRASE_RE.search(text):
+        return False
+    return bool(TITLE_PHRASE_RE.search(text) or ROLE_WORD_RE.search(text))
+
+
+def _title_richness(title: str) -> tuple[int, int, int]:
+    text = title or ""
+    core = title_core(text)
+    compound = 1 if re.search(r"&| and |/", text, re.IGNORECASE) else 0
+    return (compound, len(core.split()), len(text))
+
+
+def _extend_hyphenated_name(line: str, end: int, person: str) -> tuple[str, int]:
+    extra = HYPHENATED_NAME_TAIL_RE.match(line[end:] or "")
+    if not extra:
+        return person, end
+    return person + extra.group(0), end + extra.end()
+
+
+def _name_in_location_context(line: str, start: int, name: str) -> bool:
+    if LOCATION_LABEL_RE.search(line or ""):
+        return True
+    prefix = (line or "")[:start]
+    if LOCATION_PREPOSITION_RE.search(prefix) and LOCATION_CONTEXT_RE.search(line or ""):
+        return True
+    if LOCATION_PREPOSITION_RE.search(prefix) and re.search(
+        rf"\b{re.escape(name)}\b",
+        line or "",
+    ):
+        # "based in Place-Name" without a separate location label still counts
+        # when the surrounding clause is geographic rather than a job title.
+        if LOCATION_CONTEXT_RE.search(line or "") or re.search(
+            r"\b(?:city|region|resort|office|branch)\b",
+            line or "",
+            re.IGNORECASE,
+        ):
+            return True
+    return False
+
+
+LOCATION_NAME_RE = re.compile(
+    r"\b([A-Z][A-Za-z]+(?:(?:\s+|-)[A-Z][A-Za-z]+)+)\b"
+)
+BASED_IN_PLACE_RE = re.compile(
+    r"\b(?:based in|located in|headquartered in|offices? in)\s+([^\[.\n]+)",
+    re.IGNORECASE,
+)
+
+
+def _location_names_in_text(text: str) -> set[str]:
+    names: set[str] = set()
+    in_geo = False
+    for line in (text or "").splitlines():
+        if HEADING_RE.match(line):
+            title = HEADING_RE.sub("", line).strip().lower()
+            in_geo = "geographic" in title or title in {"location", "locations"}
+            continue
+        location_line = bool(
+            in_geo
+            or LOCATION_LABEL_RE.search(line)
+            or LOCATION_CONTEXT_RE.search(line)
+        )
+        if not location_line:
+            continue
+        for match in LOCATION_NAME_RE.finditer(line):
+            names.add(_normalize_text(match.group(1)))
+        based = BASED_IN_PLACE_RE.search(line)
+        if based:
+            names.add(_normalize_text(based.group(1)))
+    names.discard("")
+    return names
+
+
+def _name_matches_location(name: str, location_names: set[str]) -> bool:
+    key = _normalize_text(name)
+    if not key:
+        return False
+    if key in location_names:
+        return True
+    return any(key in place or place in key for place in location_names if place)
 
 
 def _looks_like_person_name(name: str, company_name: str = "") -> bool:
@@ -857,6 +1023,8 @@ def _looks_like_person_name(name: str, company_name: str = "") -> bool:
         return False
     company_tokens = set(_normalize_text(company_name).split())
     if any(token in NON_PERSON_TOKENS or token in company_tokens for token in tokens):
+        return False
+    if NON_ROLE_TITLE_RE.search(name or ""):
         return False
     return True
 
@@ -878,7 +1046,7 @@ def _span_gap(left_end: int, right_start: int) -> int:
     return max(0, right_start - left_end)
 
 
-def _name_between(names: list[tuple[re.Match[str], str]], start: int, end: int) -> bool:
+def _name_between(names: list[tuple[_NameSpan, str]], start: int, end: int) -> bool:
     for match, _person in names:
         if match.start() >= start and match.end() <= end:
             return True
@@ -886,9 +1054,9 @@ def _name_between(names: list[tuple[re.Match[str], str]], start: int, end: int) 
 
 
 def _title_belongs_to_person(
-    name_match: re.Match[str],
+    name_match: _NameSpan,
     title_match: re.Match[str],
-    names: list[tuple[re.Match[str], str]],
+    names: list[tuple[_NameSpan, str]],
 ) -> bool:
     """A title belongs to a person only when no other name sits between them."""
     if title_match.end() <= name_match.start():
@@ -913,16 +1081,27 @@ def _clean_markdown_title(title: str) -> str:
 def dedupe_person_title_pairs(
     pairs: list[tuple[str, str, str]],
 ) -> list[tuple[str, str, str]]:
-    """Keep one entry per person and equivalent title."""
-    kept: list[tuple[str, str, str]] = []
-    seen: set[tuple[str, str]] = set()
+    """Keep one entry per person, preferring the richest role title."""
+    best: dict[str, tuple[str, str, str]] = {}
+    order: list[str] = []
     for person, title, line in pairs:
-        key = (_normalize_text(person), title_core(title) or _normalize_text(title))
-        if not key[0] or key in seen:
+        if not _looks_like_role_title(title):
             continue
-        seen.add(key)
-        kept.append((person, title, line))
-    return kept
+        key = _normalize_text(person)
+        if not key:
+            continue
+        current = best.get(key)
+        if current is None:
+            best[key] = (person, title, line)
+            order.append(key)
+            continue
+        challenger = _title_richness(title)
+        incumbent = _title_richness(current[1])
+        if challenger > incumbent:
+            best[key] = (person, title, line)
+        elif challenger == incumbent and extract_urls(line) and not extract_urls(current[2]):
+            best[key] = (person, title, line)
+    return [best[key] for key in order]
 
 
 def extract_person_title_pairs(
@@ -935,21 +1114,36 @@ def extract_person_title_pairs(
     on the same line do not inherit that title.
     """
     pairs: list[tuple[str, str, str]] = []
+    location_names = _location_names_in_text(text)
     for raw_line in (text or "").splitlines():
         line = raw_line.strip()
         if not line or HEADING_RE.match(line):
             continue
+        if LOCATION_LABEL_RE.search(line):
+            continue
         masked = _mask_title_phrases(line)
-        names: list[tuple[re.Match[str], str]] = []
+        names: list[tuple[_NameSpan, str]] = []
         for match in PERSON_NAME_RE.finditer(masked):
             person = _person_name_from_match(match.group(1))
+            person, end = _extend_hyphenated_name(line, match.end(), person)
+            span = _NameSpan(match.start(), end, person)
+            if _name_in_location_context(line, match.start(), person):
+                continue
+            if _name_matches_location(person, location_names):
+                continue
             if _looks_like_person_name(person, company_name):
-                names.append((match, person))
+                names.append((span, person))
         team = MARKDOWN_TEAM_RE.search(line)
         if team and len(names) <= 1:
             person = team.group(1).strip()
+            person, _end = _extend_hyphenated_name(line, team.end(1), person)
             title = _clean_markdown_title(team.group(2))
-            if _looks_like_person_name(person, company_name) and title:
+            if (
+                _looks_like_person_name(person, company_name)
+                and _looks_like_role_title(title)
+                and not _name_in_location_context(line, team.start(1), person)
+                and not _name_matches_location(person, location_names)
+            ):
                 pairs.append((person, title, line))
                 continue
         titles = list(TITLE_PHRASE_RE.finditer(line))
@@ -972,8 +1166,11 @@ def extract_person_title_pairs(
                     abs(name_match.start() - item.end()),
                 ),
             )
+            title_text = nearest.group(1).strip()
+            if not _looks_like_role_title(title_text):
+                continue
             claimed_titles.add(id(nearest))
-            pairs.append((person, nearest.group(1).strip(), line))
+            pairs.append((person, title_text, line))
     return dedupe_person_title_pairs(pairs)
 
 
@@ -1182,6 +1379,52 @@ def detect_founding_year_conflicts(lead: Any, report: str) -> list[FactConflict]
     return conflicts
 
 
+YEAR_FOUNDED_HEADER_RE = re.compile(
+    r"^(\s*(?:[-*]\s+)?)(\*\*)?(Year Founded|Founded(?: Year)?|Incorporation Year)(\*\*)?\s*:\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
+def _first_year(value: str) -> str:
+    match = re.search(r"\b((?:19|20)\d{2})\b", value or "")
+    return match.group(1) if match else (value or "").strip()
+
+
+def rewrite_disputed_founding_year_header(
+    report: str,
+    conflicts: list[FactConflict],
+) -> str:
+    """Do not present an unconfirmed lead founding year as a sourced fact."""
+    founding = next((item for item in conflicts if item.field == "founding_year"), None)
+    if founding is None:
+        return report
+    lead_year = _first_year(founding.lead_value)
+    research_year = _first_year(founding.research_value)
+    if not lead_year or not research_year or lead_year == research_year:
+        return report
+    out: list[str] = []
+    for line in (report or "").splitlines():
+        match = YEAR_FOUNDED_HEADER_RE.match(line)
+        if not match:
+            out.append(line)
+            continue
+        value = match.group(5)
+        if "disputed" in value.lower():
+            out.append(line)
+            continue
+        header_year = _first_year(value)
+        if header_year and header_year == research_year and header_year != lead_year:
+            out.append(line)
+            continue
+        prefix = match.group(1)
+        out.append(
+            f"{prefix}**Year Founded:** disputed — lead input {lead_year} vs "
+            f"research {research_year}. Treat this field as disputed; do not "
+            f"treat the lead year as confirmed."
+        )
+    return "\n".join(out).rstrip() + ("\n" if report else "")
+
+
 def extract_model_conflict_lines(report: str) -> list[str]:
     """Keep conflict statements the compiler already wrote."""
     lines = (report or "").splitlines()
@@ -1198,9 +1441,35 @@ def extract_model_conflict_lines(report: str) -> list[str]:
         stripped = line.strip()
         if not stripped or stripped.lower() in {"- none detected", "none detected", "- none"}:
             continue
+        if _is_markdown_table_header_or_separator(stripped):
+            continue
         if re.search(r"conflict|vs\.?|versus|lead input|lead:", stripped, re.IGNORECASE):
             collected.append(stripped if stripped.startswith("- ") else f"- {stripped}")
     return collected
+
+
+TABLE_SEPARATOR_RE = re.compile(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$")
+TABLE_HEADER_RE = re.compile(
+    r"^\|?\s*(?:field|item)\s*\|.+\|\s*(?:status|flag|researched(?:\s+value)?)\s*\|?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_markdown_table_header_or_separator(line: str) -> bool:
+    stripped = (line or "").strip()
+    if not stripped:
+        return False
+    if TABLE_SEPARATOR_RE.match(stripped):
+        return True
+    if TABLE_HEADER_RE.match(stripped):
+        return True
+    if stripped.startswith("|") and re.search(
+        r"\|\s*(?:lead input|researched(?:\s+value)?)\s*\|",
+        stripped,
+        re.IGNORECASE,
+    ) and not re.search(r"conflict|vs\.?|versus|\d{4}|\d+\s*[-–—]\s*\d+", stripped, re.IGNORECASE):
+        return True
+    return False
 
 
 def merge_model_conflicts(
@@ -1310,25 +1579,28 @@ def preserve_leadership_section(
         extract_leadership_roster(f"{body}\n{corpus or ''}", company_name)
     )
     if not roster:
-        return body
-    existing = {(_normalize_text(person), title_core(title) or _normalize_text(title)) for person, title, _ in extract_leadership_roster(body, company_name)}
+        return collapse_leadership_duplicates(body)
+    existing_people = {
+        _normalize_text(person)
+        for person, _title, _ in extract_leadership_roster(body, company_name)
+    }
     missing = [
         (person, title, line)
         for person, title, line in roster
-        if (_normalize_text(person), title_core(title) or _normalize_text(title)) not in existing
+        if _normalize_text(person) not in existing_people
         or person.lower() not in body.lower()
     ]
     has_heading = any(LEADERSHIP_HEADING_RE.match(line) for line in body.splitlines())
     if has_heading and not missing:
-        return body
+        return collapse_leadership_duplicates(body)
     lines = [
         "",
         "## Leadership",
         "Names and titles below are copied from researched or scraped leadership sources.",
     ]
-    seen: set[tuple[str, str]] = set()
+    seen: set[str] = set()
     for person, title, line in roster:
-        key = (_normalize_text(person), _normalize_text(title))
+        key = _normalize_text(person)
         if key in seen:
             continue
         seen.add(key)
@@ -1365,7 +1637,7 @@ def preserve_leadership_section(
                 urls = extract_urls(src_line)
                 source = f" [source: {urls[0]}]" if urls else ""
                 out.append(f"- {person}, {title}{source}")
-        return "\n".join(out).rstrip() + "\n"
+        return collapse_leadership_duplicates("\n".join(out).rstrip() + "\n")
     # Insert before Sources or at the end of the body.
     out = []
     inserted = False
@@ -1377,7 +1649,72 @@ def preserve_leadership_section(
         out.append(line)
     if not inserted:
         out.extend(section.strip("\n").splitlines())
-    return "\n".join(out).rstrip() + "\n"
+    return collapse_leadership_duplicates("\n".join(out).rstrip() + "\n")
+
+
+def collapse_leadership_duplicates(report: str) -> str:
+    """Keep one Leadership bullet per person, with the richest title."""
+    lines = (report or "").splitlines()
+    out: list[str] = []
+    in_leadership = False
+    pending: list[str] = []
+
+    location_names = _location_names_in_text(report)
+
+    def _flush() -> None:
+        parsed: list[tuple[str, str, str]] = []
+        passthrough: list[str] = []
+        for item in pending:
+            match = re.match(
+                r"^(\s*[-*]\s+)([^,]+),\s+(.+?)(\s+\[source:[^\]]+\])?\s*$",
+                item,
+            )
+            if not match:
+                passthrough.append(item)
+                continue
+            person = match.group(2).strip()
+            title = match.group(3).strip()
+            source = match.group(4) or ""
+            if (
+                not _looks_like_person_name(person)
+                or not _looks_like_role_title(title)
+                or _name_matches_location(person, location_names)
+            ):
+                continue
+            parsed.append((person, title, f"{match.group(1)}{person}, {title}{source}"))
+        kept = dedupe_person_title_pairs(
+            [(person, title, line) for person, title, line in parsed]
+        )
+        rendered = {
+            (_normalize_text(person), title): line for person, title, line in parsed
+        }
+        out.extend(passthrough)
+        for person, title, _line in kept:
+            line = rendered.get((_normalize_text(person), title))
+            if line:
+                out.append(line)
+
+    for line in lines:
+        if LEADERSHIP_HEADING_RE.match(line):
+            if in_leadership:
+                _flush()
+                pending = []
+            in_leadership = True
+            out.append(line)
+            continue
+        if in_leadership and HEADING_RE.match(line):
+            _flush()
+            pending = []
+            in_leadership = False
+            out.append(line)
+            continue
+        if in_leadership:
+            pending.append(line)
+            continue
+        out.append(line)
+    if in_leadership:
+        _flush()
+    return "\n".join(out).rstrip() + ("\n" if report else "")
 
 
 def rewrite_sources_section(report: str) -> str:
@@ -1401,8 +1738,11 @@ def rewrite_sources_section(report: str) -> str:
             named = [
                 label
                 for label in cited_labels
-                if label not in urls and not label.startswith("http")
+                if label not in urls
+                and not str(label).startswith("http")
+                and usable_source_label(label)
             ]
+            urls = [url for url in urls if usable_source_label(url)]
             if not urls and not named:
                 out.append("- none recorded")
             for url in urls:
@@ -1423,10 +1763,15 @@ def rewrite_sources_section(report: str) -> str:
         for url in cited_urls:
             if url not in urls:
                 urls.append(url)
+        urls = [url for url in urls if usable_source_label(url)]
         if urls:
             out.extend(f"- {url}" for url in urls)
         else:
-            named = [label for label in cited_labels if not str(label).startswith("http")]
+            named = [
+                label
+                for label in cited_labels
+                if not str(label).startswith("http") and usable_source_label(label)
+            ]
             if named:
                 out.extend(f"- {label} [missing URL]" for label in named)
             else:
@@ -1947,6 +2292,7 @@ def review_research(
     annotated_signals = restore_month_heading_dates(annotated_signals, as_of)
     conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
     conflicts = merge_model_conflicts(conflicts, labelled)
+    labelled = rewrite_disputed_founding_year_header(labelled, conflicts)
     labelled = inject_conflict_section(labelled, conflicts)
     contradictions = detect_contradictions(labelled, annotated_signals)
     recency_notes = format_recency_notes(

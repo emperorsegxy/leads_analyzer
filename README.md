@@ -56,7 +56,7 @@ Or pass a JSON lead:
 uv run run_with_trigger '{"company_name": "Acme", "company_website": "https://example.com", "contact_name": "Ada", "contact_title": "CEO", "industry": "Fintech", "employee_count": "50-100", "annual_revenue": "$5M-$10M", "location": "Lagos", "funding_stage": "Series A", "notes": ""}'
 ```
 
-Outputs are written to `output/` at the repo root, including the research report, lead summary, outreach draft, and per-iteration validation notes. Each run clears the previous run's files first, including a leftover `disqualified.md`. Crew task files use a relative `output/` path so they do not create nested copies of an absolute filesystem path.
+Outputs are written to `output/` at the repo root, including the research report, lead summary, outreach draft, and per-iteration validation notes. Each run clears the previous run's files first, including a leftover `disqualified.md`. After a qualified or disqualified run finishes, the same artifacts are copied into `runs/<YYYYMMDD_HHMMSS>_<company_slug>/` with a `run_meta.json` summary so later bulk analysis can compare runs. `runs/` is gitignored. Crew task files use a relative `output/` path so they do not create nested copies of an absolute filesystem path.
 
 ## Tests
 
@@ -64,7 +64,7 @@ Outputs are written to `output/` at the repo root, including the research report
 uv run pytest
 ```
 
-Tests cover scoring gates, catalogue formatting, pain extraction, draft selection, cost estimates, research citation, conflict, recency, evidence labels, leadership preservation, source URLs, output-path hygiene, and guarded search queries, plus imports without API keys. They do not call live LLM, search, or Pinecone APIs.
+Tests cover scoring gates, catalogue formatting, pain extraction, draft selection, cost estimates, research citation, conflict, recency, evidence labels, leadership preservation, source URLs, output-path hygiene, run archiving, and guarded search queries, plus imports without API keys. They do not call live LLM, search, or Pinecone APIs.
 
 ## Configuration
 
