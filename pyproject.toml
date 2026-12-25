@@ -27,6 +27,9 @@ run_with_trigger = "leads_analyzer.main:run_with_trigger"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.wheel.force-include]
+"src/assets/3gs-catalogue.json" = "leads_analyzer/assets/3gs-catalogue.json"
+
 [tool.crewai]
 type = "flow"
 

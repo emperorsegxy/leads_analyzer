@@ -1,4 +1,6 @@
+import logging
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 from crewai.flow import Flow, listen, start
@@ -11,7 +13,8 @@ from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainRatingCre
 from leads_analyzer.crews.qualification_crew.qualification_crew import QualificationCrew
 from leads_analyzer.crews.researcher_crew.research_crew import ResearchCrew
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import ServiceMatchingCrew
-from leads_analyzer.env import load_env, missing_runtime_keys, sender_identity
+from leads_analyzer.env import load_env, missing_runtime_keys, resolve_sender
+from leads_analyzer.events import EventHandler, Step, StepEvent
 from leads_analyzer.evidence import (
     report_for_downstream,
     sanitize_pain_profile,
@@ -48,6 +51,8 @@ from leads_analyzer.signal_recency import (
     today_iso,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class LeadsFlowState(BaseModel):
     # ── Input ────────────────────────────────────────────────────────
@@ -55,6 +60,7 @@ class LeadsFlowState(BaseModel):
     company_website: str = ""
     contact_name: str = ""
     contact_title: str = ""
+    contact_email: str = ""
     industry: str = ""
     employee_count: str = ""
     annual_revenue: str = ""
@@ -135,6 +141,36 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         → service matching → draft email ↔ validate (loop ≤10) → save
     """
 
+    on_event: EventHandler | None = None
+
+    def _emit(self, step: Step, state: str, attempt: int | None = None, **data: Any) -> None:
+        """Report progress. A handler that fails is logged and never stops the run."""
+        if self.on_event is None:
+            return
+        try:
+            self.on_event(StepEvent(step, state, attempt, data))
+        except Exception:
+            logger.exception("Progress handler failed at %s %s", step, state)
+
+    def _run_crew(self, step: Step, crew: Any, inputs: dict, attempt: int | None = None) -> Any:
+        """Run one crew, reporting its start and each agent task it finishes."""
+        tasks = [
+            {"task": task.name, "agent": task.agent.role.strip()} for task in crew.tasks
+        ]
+        done = 0
+
+        def task_done(_output: Any) -> None:
+            nonlocal done
+            if done < len(tasks):
+                self._emit(step, "agent_done", attempt, **tasks[done])
+            done += 1
+
+        crew.task_callback = task_done
+        self._emit(step, "started", attempt, tasks=tasks)
+        result = crew.kickoff(inputs=inputs)
+        self._add_usage(result.token_usage)
+        return result
+
     def _add_usage(self, usage) -> None:
         if usage is None:
             return
@@ -144,13 +180,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         self.state.total_requests += getattr(usage, "successful_requests", 0) or 0
 
     def _ensure_sender(self) -> None:
-        identity = sender_identity()
-        if not self.state.sender_name:
-            self.state.sender_name = identity["sender_name"]
-        if not self.state.sender_title:
-            self.state.sender_title = identity["sender_title"]
-        if not self.state.sender_company:
-            self.state.sender_company = identity["sender_company"]
+        sender = resolve_sender(self.state.model_dump())
+        self.state.sender_name = sender["sender_name"]
+        self.state.sender_title = sender["sender_title"]
+        self.state.sender_company = sender["sender_company"]
 
     def _lead_payload(self) -> dict:
         return lead_payload_from_mapping(
@@ -159,6 +192,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 "company_website": self.state.company_website,
                 "contact_name": self.state.contact_name,
                 "contact_title": self.state.contact_title,
+                "contact_email": self.state.contact_email,
                 "industry": self.state.industry,
                 "employee_count": self.state.employee_count,
                 "annual_revenue": self.state.annual_revenue,
@@ -226,7 +260,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         print(f"      As-of date: {self.state.today}")
 
         print(f"\n[1/7] Researching {self.state.company_name}...")
-        result = ResearchCrew().crew().kickoff(inputs={
+        result = self._run_crew("research", ResearchCrew().crew(), {
             "company_name": self.state.company_name,
             "company_website": self.state.company_website,
             "service_catalogue": self.state.service_catalogue,
@@ -240,7 +274,6 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "notes": self.state.notes,
             "today": self.state.today,
         })
-        self._add_usage(result.token_usage)
         report = extract_research_report(result)
         if not report.strip():
             raise RuntimeError("Research crew did not return a research report.")
@@ -286,14 +319,23 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if quality.conflicts or quality.contradictions:
             print("      Research quality flags:")
             print(f"      {self.state.fact_conflicts}")
+        self._emit(
+            "research",
+            "finished",
+            report=self.state.research_report,
+            recent_signals=self.state.recent_signals,
+            citation_notes=self.state.citation_notes,
+            fact_conflicts=self.state.fact_conflicts,
+            recency_notes=self.state.recency_notes,
+            contact_title_check=self.state.contact_title_check,
+        )
 
     @listen(research_lead)
     def qualify_lead(self):
         print(f"\n[2/7] Qualifying {self.state.company_name} (threshold: {self.state.threshold})...")
         inputs = research_inputs(self.state)
         inputs["research_report"] = report_for_downstream(self.state.research_report)
-        result = QualificationCrew().crew().kickoff(inputs=inputs)
-        self._add_usage(result.token_usage)
+        result = self._run_crew("qualify", QualificationCrew().crew(), inputs)
         score = result.pydantic
         if score is None:
             raise RuntimeError("Qualification crew did not return a structured LeadScore.")
@@ -308,6 +350,17 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             print(f"      Qualified — score {total}/100.")
         else:
             print(f"      Did not qualify — score {total}/100. Pipeline stops here.")
+        self._emit(
+            "qualify",
+            "finished",
+            # The recomputed total and the lead's own threshold, not the model's copies.
+            **{
+                **score.model_dump(),
+                "total_score": total,
+                "threshold": self.state.threshold,
+                "qualified": qualified,
+            },
+        )
 
     @listen(qualify_lead)
     def analyze_pain_points(self):
@@ -317,8 +370,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         print(f"\n[3/7] Analyzing pain points for {self.state.company_name}...")
         inputs = research_inputs(self.state)
         inputs["research_report"] = report_for_downstream(self.state.research_report)
-        result = PainPointsCrew().crew().kickoff(inputs=inputs)
-        self._add_usage(result.token_usage)
+        result = self._run_crew("pains", PainPointsCrew().crew(), inputs)
         profile = result.pydantic
         if profile is None:
             raise RuntimeError("Pain points crew did not return a structured BuyerPainProfile.")
@@ -344,6 +396,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             profile.strategic_pain_points, "driver"
         )
         print("      Pain point analysis complete.")
+        self._emit("pains", "finished", **profile.model_dump())
 
     @listen(analyze_pain_points)
     def rate_pain_points(self):
@@ -359,8 +412,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "operational_pain_points": self.state.operational_pain_points,
             "strategic_pain_points": self.state.strategic_pain_points,
         })
-        result = PainRatingCrew().crew().kickoff(inputs=inputs)
-        self._add_usage(result.token_usage)
+        result = self._run_crew("rank", PainRatingCrew().crew(), inputs)
         priority_map = result.pydantic
         if priority_map is None:
             raise RuntimeError("Pain rating crew did not return a structured PainPriorityMap.")
@@ -378,6 +430,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             for item in (priority_map.pains_to_defer or [])
         )
         print(f"      Lead pain identified: {lead.pain[:60]}...")
+        self._emit("rank", "finished", **priority_map.model_dump())
 
     @listen(rate_pain_points)
     def match_services(self):
@@ -396,8 +449,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "lead_pain": self.state.lead_pain,
             "lead_pain_reasoning": self.state.lead_pain_reasoning,
         })
-        result = ServiceMatchingCrew().crew().kickoff(inputs=inputs)
-        self._add_usage(result.token_usage)
+        result = self._run_crew("match", ServiceMatchingCrew().crew(), inputs)
         recommendation = result.pydantic
         if recommendation is None:
             raise RuntimeError("Service matching crew did not return a structured ServiceRecommendation.")
@@ -430,6 +482,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             f"- {item}" for item in (recommendation.services_to_avoid or [])
         )
         print(f"      Headline service: {self.state.headline_service}")
+        self._emit("match", "finished", **recommendation.model_dump())
 
     def _email_drafter_inputs(
         self,
@@ -542,12 +595,12 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         while True:
             print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — drafting...")
-            draft_result = EmailDrafterCrew().crew().kickoff(inputs=self._email_drafter_inputs(
-                rewrite_feedback,
-                blocking_issues,
-                positive_notes,
-            ))
-            self._add_usage(draft_result.token_usage)
+            draft_result = self._run_crew(
+                "write",
+                EmailDrafterCrew().crew(),
+                self._email_drafter_inputs(rewrite_feedback, blocking_issues, positive_notes),
+                iteration,
+            )
             email = draft_result.pydantic
             if email is None:
                 raise RuntimeError("Email drafter crew did not return a structured OutreachEmail.")
@@ -555,12 +608,20 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 email.body,
                 (self.state.sender_name, self.state.sender_title, self.state.sender_company),
             )
+            self._emit(
+                "write",
+                "finished",
+                iteration,
+                **{**email.model_dump(), "body": _normalise_dashes(email.body)},
+            )
 
             print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — validating...")
-            validation_result = EmailValidatorCrew().crew().kickoff(
-                inputs=self._email_validator_inputs(email, iteration)
+            validation_result = self._run_crew(
+                "check",
+                EmailValidatorCrew().crew(),
+                self._email_validator_inputs(email, iteration),
+                iteration,
             )
-            self._add_usage(validation_result.token_usage)
             validation = validation_result.pydantic
             if validation is None:
                 raise RuntimeError("Email validator crew did not return a structured ValidationResult.")
@@ -620,6 +681,15 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             self.state.reviewer_warnings = warnings
 
             passed = email_passes(validation)
+            self._emit(
+                "check",
+                "finished",
+                iteration,
+                **validation.model_dump(),
+                # `verdict` is the model's opinion. `passed` is the rule the flow uses.
+                passed=passed,
+                reviewer_warnings=warnings,
+            )
             quality = email_quality_key(validation, passed=passed)
             snapshot = {
                 "email": email,
@@ -708,9 +778,11 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             if self.state.email_passed
             else f"Max iterations reached — review before sending ({self.state.validation_verdict})"
         )
+        to_line = f"**To:** {self.state.contact_email}  \n" if self.state.contact_email else ""
         _write(
             out / "outreach_email.md",
             f"# Outreach Email — {self.state.contact_name} @ {self.state.company_name}\n\n"
+            f"{to_line}"
             f"**Validation:** {validation_note}  \n"
             f"**Iteration:** {self.state.email_iteration}/{MAX_EMAIL_ITERATIONS}  \n"
             f"**Hook source:** {self.state.email_hook_source}  \n"

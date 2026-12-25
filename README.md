@@ -58,6 +58,36 @@ uv run run_with_trigger '{"company_name": "Acme", "company_website": "https://ex
 
 Outputs are written to `output/` at the repo root, including the research report, lead summary, outreach draft, and per-iteration validation notes. Each run clears the previous run's files first, including a leftover `disqualified.md`. After a qualified or disqualified run finishes, the same artifacts are copied into `runs/<YYYYMMDD_HHMMSS>_<company_slug>/` with a `run_meta.json` summary so later bulk analysis can compare runs. `runs/` is gitignored. Crew task files use a relative `output/` path so they do not create nested copies of an absolute filesystem path.
 
+## Running from another app
+
+Install this repo as a package and call `run_lead`. It returns the final flow state, and raises if the run fails.
+
+```python
+from leads_analyzer.runner import run_lead
+
+state = run_lead(
+    {
+        "company_name": "Acme",
+        "company_website": "https://example.com",
+        "contact_name": "Ada",
+        "contact_title": "CEO",
+        "contact_email": "ada@example.com",
+        "sender_name": "Tobi Ade",
+        "sender_title": "Partnerships Lead",
+        "threshold": 60,
+    },
+    workspace="/var/lib/leads/runs/42",
+    on_event=lambda event: print(event.step, event.state, event.attempt),
+)
+```
+
+- **Progress:** each step (`research`, `qualify`, `pains`, `rank`, `match`, `write`, `check`) sends `started`, one `agent_done` per agent task, then `finished` with its results in `event.data`. Write and check repeat for each draft, numbered by `event.attempt`; `state.email_iteration` is the draft that was kept. If your handler raises, the error is logged and the run carries on.
+- **Files:** everything the run writes stays inside `workspace`. Give each run its own.
+- **Several runs at once:** start one process per run. CrewAI saves files relative to the process's working directory, so a second `run_lead` in the same process is refused.
+- **Sender:** a `sender_name` in the lead replaces the whole `.env` signature, so a missing title stays blank rather than borrowing someone else's. `sender_company` still falls back to `.env`.
+- **Contact email:** saved with the run and shown on the draft. It isn't sent to the agents.
+- **Keys:** set the API keys as environment variables. An installed copy doesn't read this repo's `.env`.
+
 ## Tests
 
 ```bash

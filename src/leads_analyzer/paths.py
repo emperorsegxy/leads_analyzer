@@ -7,6 +7,8 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -14,9 +16,14 @@ from typing import Any, Mapping
 # src/leads_analyzer/paths.py → repo root
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = PROJECT_ROOT / "src"
-OUTPUT_DIR = PROJECT_ROOT / "output"
-RUNS_DIR = PROJECT_ROOT / "runs"
-CATALOGUE_PATH = SRC_DIR / "assets" / "3gs-catalogue.json"
+
+# The catalogue sits beside the package in the repo and inside it once installed.
+_REPO_CATALOGUE = SRC_DIR / "assets" / "3gs-catalogue.json"
+_INSTALLED_CATALOGUE = Path(__file__).resolve().parent / "assets" / "3gs-catalogue.json"
+CATALOGUE_PATH = _REPO_CATALOGUE if _REPO_CATALOGUE.is_file() else _INSTALLED_CATALOGUE
+
+# Where output/ and runs/ live. The repo root unless use_workspace() changes it.
+_workspace = PROJECT_ROOT
 
 # Files written by one pipeline run. Cleared at the start of the next run
 # so a later qualified lead cannot leave an earlier disqualified.md behind.
@@ -39,6 +46,7 @@ LEAD_PAYLOAD_FIELDS = (
     "company_website",
     "contact_name",
     "contact_title",
+    "contact_email",
     "industry",
     "employee_count",
     "annual_revenue",
@@ -50,13 +58,28 @@ LEAD_PAYLOAD_FIELDS = (
 )
 
 
+@contextmanager
+def use_workspace(path: Path | str) -> Iterator[Path]:
+    """Keep one run's files in its own folder. Applies to the whole process."""
+    global _workspace
+    previous, previous_cwd = _workspace, Path.cwd()
+    _workspace = Path(path).resolve()
+    _workspace.mkdir(parents=True, exist_ok=True)
+    try:
+        yield _workspace
+    finally:
+        _workspace = previous
+        os.chdir(previous_cwd)
+
+
 def output_dir() -> Path:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    return OUTPUT_DIR
+    path = _workspace / "output"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def runs_dir(path: Path | str | None = None) -> Path:
-    root = Path(path) if path is not None else RUNS_DIR
+    root = Path(path) if path is not None else _workspace / "runs"
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -66,8 +89,8 @@ def crew_output_file(filename: str) -> str:
 
     CrewAI 1.14 strips a leading slash from absolute paths and then joins
     the remainder to the process working directory, which created nested
-    folders such as Users/mac/.../output/. A path relative to the repo
-    root stays inside output/.
+    folders such as Users/mac/.../output/. A path relative to the workspace
+    stays inside output/.
     """
     output_dir()
     name = Path(filename).name
@@ -75,9 +98,9 @@ def crew_output_file(filename: str) -> str:
 
 
 def ensure_project_cwd() -> Path:
-    """Run from the repo root so relative crew output paths land in output/."""
-    os.chdir(PROJECT_ROOT)
-    return PROJECT_ROOT
+    """Run from the workspace so relative crew output paths land in output/."""
+    os.chdir(_workspace)
+    return _workspace
 
 
 def clear_run_outputs() -> list[Path]:
@@ -94,7 +117,7 @@ def clear_run_outputs() -> list[Path]:
             path.unlink()
             removed.append(path)
     nested_root = PROJECT_ROOT / "Users"
-    if nested_root.is_dir():
+    if _workspace == PROJECT_ROOT and nested_root.is_dir():
         for path in nested_root.rglob("*"):
             if path.is_file() and path.suffix in {".md", ".json", ".txt"}:
                 path.unlink()
@@ -109,6 +132,9 @@ def company_slug(name: str) -> str:
 
 def git_commit_sha(cwd: Path | str | None = None) -> str | None:
     """Return HEAD SHA when git is available; otherwise None."""
+    # Once installed, git would report whichever repo the environment sits in.
+    if cwd is None and not (PROJECT_ROOT / ".git").exists():
+        return None
     try:
         result = subprocess.run(
             ["git", "rev-parse", "HEAD"],
