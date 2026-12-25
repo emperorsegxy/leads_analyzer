@@ -18,11 +18,12 @@ class StepEvent:
 
     A step sends `started`, one `agent_done` per finished agent task, then
     `finished` with its results in `data`. Write and check repeat for every
-    draft, counted by `attempt`.
+    draft, counted by `attempt`. After the last check, one `traced` event gives the
+    research behind each line of the email that was kept.
     """
 
     step: Step
-    state: Literal["started", "agent_done", "finished"]
+    state: Literal["started", "agent_done", "finished", "traced"]
     attempt: int | None = None
     data: dict[str, Any] = field(default_factory=dict)
     at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))

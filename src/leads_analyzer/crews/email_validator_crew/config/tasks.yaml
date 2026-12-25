@@ -121,9 +121,9 @@ criteria_check_task:
     match the lead context, and specify the fix.
 
     2. BRIEF
-    Use the WORD COUNT above. The body must be 150–200 words.
-    Pass: 150–200 words and no sentence is filler.
-    Fail: under 150, over 200, or padded with sentences that add no meaning.
+    Use the WORD COUNT above. The body must be {min_words}–{max_words} words.
+    Pass: {min_words}–{max_words} words and no sentence is filler.
+    Fail: under {min_words}, over {max_words}, or padded with sentences that add no meaning.
 
     3. ON BUSINESS
     The email must tell one story: the opening, the pain, the reason it

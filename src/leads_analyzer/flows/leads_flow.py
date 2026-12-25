@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,7 @@ from crewai.flow import Flow, listen, start
 
 from leads_analyzer.catalogue import format_catalogue_for_prompt
 from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import EmailDrafterCrew, OutreachEmail
+from leads_analyzer.crews.email_tracer_crew.email_tracer_crew import EmailTracerCrew
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import EmailValidatorCrew
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import BuyerPainProfile, PainPointsCrew
 from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainPriorityMap, PainRatingCrew
@@ -17,6 +19,7 @@ from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
     ServiceMatchingCrew,
     ServiceRecommendation,
 )
+from leads_analyzer.email_trace import collect_evidence, email_line_texts, numbered, resolve
 from leads_analyzer.env import load_env, missing_runtime_keys, resolve_sender
 from leads_analyzer.events import EventHandler, Step, StepEvent
 from leads_analyzer.evidence import (
@@ -60,6 +63,36 @@ logger = logging.getLogger(__name__)
 # Tries before an AI call fails. The waits between them grow to eight seconds, so
 # this rides out about a minute without internet. The usual two last a second.
 CONNECTION_RETRIES = 12
+
+
+@dataclass(frozen=True)
+class DraftLimits:
+    """How long an email may be, and how many drafts to write before settling."""
+
+    min_words: int = 150
+    max_words: int = 200
+    drafts: int = MAX_EMAIL_ITERATIONS
+
+
+@dataclass(frozen=True)
+class Rewrite:
+    """What a person asked to change, and the email they were reading."""
+
+    note: str
+    subject: str
+    body: str
+
+    def feedback(self, rejected: str = "") -> str:
+        parts = [
+            f'The person sending this email read the draft below and asked for this change: "{self.note}"',
+            "Make that change, and keep whatever else works. Their wish on length or tone comes before"
+            " the style rules above. The sourcing rules still hold: leave out anything the research"
+            " doesn't support, even if they asked for it.",
+            f"THEIR DRAFT\nSubject: {self.subject}\n\n{self.body}",
+        ]
+        if rejected:
+            parts.append(f"A new draft was then rejected: {rejected}")
+        return "\n\n".join(parts)
 
 
 class LeadsFlowState(BaseModel):
@@ -152,6 +185,9 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     on_event: EventHandler | None = None
     # Results of steps an earlier run finished. Those steps are used, not run.
     earlier: Mapping[Step, Mapping[str, Any]] = {}
+    limits: DraftLimits = DraftLimits()
+    rewrite: Rewrite | None = None
+    pain_names: list[str] = []
 
     def _emit(self, step: Step, state: str, attempt: int | None = None, **data: Any) -> None:
         """Report progress. A handler that fails is logged and never stops the run."""
@@ -424,6 +460,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 title_check=self.state.contact_title_check,
             )
 
+        self.pain_names = [
+            pain.description
+            for pain in [*profile.operational_pain_points, *profile.strategic_pain_points]
+        ]
         self.state.buyer_context = profile.buyer_context
         self.state.primary_trigger = profile.primary_trigger
         self.state.messaging_angle = profile.messaging_angle
@@ -570,6 +610,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "sender_name": self.state.sender_name,
             "sender_title": self.state.sender_title,
             "sender_company": self.state.sender_company,
+            "min_words": self.limits.min_words,
+            "max_words": self.limits.max_words,
             "rewrite_feedback": rewrite_feedback,
             "blocking_issues": "\n".join(f"- {i}" for i in blocking_issues),
             "positive_notes": "\n".join(f"- {n}" for n in positive_notes),
@@ -584,6 +626,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "email_subject": email.subject_line,
             "email_body": email.body,
             "word_count": email.word_count,
+            "min_words": self.limits.min_words,
+            "max_words": self.limits.max_words,
             "iteration": iteration,
             "research_report": report_for_downstream(self.state.research_report),
             "recent_signals": self.state.recent_signals,
@@ -639,7 +683,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             print(f"      {self.state.contact_title_check}")
 
         iteration = 1
-        rewrite_feedback = ""
+        rewrite_feedback = self.rewrite.feedback() if self.rewrite else ""
         blocking_issues: list[str] = []
         positive_notes: list[str] = []
         best_key: tuple[int, int, int] | None = None
@@ -653,7 +697,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 print("         Checking the draft from an earlier run.")
                 email = OutreachEmail.model_validate(earlier)
             else:
-                print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — drafting...")
+                print(f"         Iteration {iteration}/{self.limits.drafts} — drafting...")
                 draft_result = self._run_crew(
                     "write",
                     EmailDrafterCrew().crew(),
@@ -675,7 +719,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                     **{**email.model_dump(), "body": _normalise_dashes(email.body)},
                 )
 
-            print(f"         Iteration {iteration}/{MAX_EMAIL_ITERATIONS} — validating...")
+            print(f"         Iteration {iteration}/{self.limits.drafts} — validating...")
             validation_result = self._run_crew(
                 "check",
                 EmailValidatorCrew().crew(),
@@ -776,7 +820,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 print(f"         Passed on iteration {iteration}.")
                 break
 
-            if iteration >= MAX_EMAIL_ITERATIONS:
+            if iteration >= self.limits.drafts:
                 assert best_snapshot is not None
                 self._apply_draft(
                     best_snapshot["email"],
@@ -791,6 +835,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 break
 
             rewrite_feedback = validation.rewrite_direction
+            if self.rewrite:
+                rewrite_feedback = self.rewrite.feedback(rejected=rewrite_feedback)
             blocking_issues = validation.blocking_issues
             positive_notes = validation.positive_notes
             iteration += 1
@@ -809,6 +855,32 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 ),
                 encoding="utf-8",
             )
+
+        self._trace_email()
+
+    def _trace_email(self) -> None:
+        """Finds the research behind each line. A help to the reader, so a failure is only logged."""
+        lines = email_line_texts(self.state.email_body, self.state.sender_name)
+        evidence = collect_evidence(self.state.recent_signals, self.state.research_report)
+        try:
+            crew = EmailTracerCrew().crew()
+            for agent in crew.agents:
+                _wait_through_drops(agent.llm)
+            result = crew.kickoff(
+                inputs={
+                    "company_name": self.state.company_name,
+                    "contact_name": self.state.contact_name,
+                    "lines": numbered(lines),
+                    "pains": numbered(self.pain_names),
+                    "evidence": numbered([f"{item.text} ({item.source})" for item in evidence]),
+                }
+            )
+            self._add_usage(result.token_usage)
+            traced = resolve(result.pydantic, lines, self.pain_names, evidence)
+        except Exception:
+            logger.exception("Couldn't trace the email's lines")
+            return
+        self._emit("check", "traced", self.state.email_iteration, lines=traced)
 
     @listen(draft_and_validate_email)
     def save_outputs(self):
@@ -844,7 +916,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             f"# Outreach Email — {self.state.contact_name} @ {self.state.company_name}\n\n"
             f"{to_line}"
             f"**Validation:** {validation_note}  \n"
-            f"**Iteration:** {self.state.email_iteration}/{MAX_EMAIL_ITERATIONS}  \n"
+            f"**Iteration:** {self.state.email_iteration}/{self.limits.drafts}  \n"
             f"**Hook source:** {self.state.email_hook_source}  \n"
             f"**Word count:** {self.state.email_word_count}\n\n"
             f"---\n\n"

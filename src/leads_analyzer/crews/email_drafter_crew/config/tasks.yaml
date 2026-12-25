@@ -171,7 +171,7 @@ email_draft_task:
     names the exact problem gets a reply.
 
     EMAIL RULES — these are not suggestions:
-    - 150–200 words in the body (subject line does not count)
+    - {min_words}–{max_words} words in the body (subject line does not count)
     - No bullet points
     - One core idea, one ask — never two
     - Open with the recommended hook from the previous task — make it
@@ -255,7 +255,7 @@ email_draft_task:
     C. [subject — RECOMMENDED] — one-line reason for recommending this
 
     EMAIL BODY
-    [The full email, 150–200 words, no bullets, one ask at the close]
+    [The full email, {min_words}–{max_words} words, no bullets, one ask at the close]
 
     WORD COUNT: [N words]
   agent: email_writer
@@ -358,9 +358,9 @@ email_review_task:
     If yes → name the offending words or phrases and remove them.
 
     LENGTH CHECK
-    Is the body between 150 and 200 words? If under 150 → it is too
+    Is the body between {min_words} and {max_words} words? If under {min_words} → it is too
     thin to make a case; develop the pain point or urgency angle.
-    If over 200 → cut the weakest sentences. Show word count.
+    If over {max_words} → cut the weakest sentences. Show word count.
 
     FRICTION CHECK
     Is the call to action easy enough that a busy person could say yes
