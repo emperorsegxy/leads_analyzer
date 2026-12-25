@@ -13,7 +13,7 @@ from leads_analyzer.crews.email_validator_crew.email_validator_crew import Valid
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import BuyerPainProfile
 from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainScores
 from leads_analyzer.crews.qualification_crew.qualification_crew import LeadScore
-from leads_analyzer.crews.researcher_crew.research_crew import RecentSignals
+from leads_analyzer.crews.researcher_crew.research_crew import RecentSignals, ResearchCrew
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import ServiceRecommendation
 from leads_analyzer.env import resolve_sender
 from leads_analyzer.events import STEPS
@@ -540,3 +540,10 @@ def test_the_email_is_about_the_pain_its_service_treats(fake_crews, tmp_path, mo
     assert "No growth story" in asked["lead_pain"]
     ranks = [e.data for e in events if (e.step, e.state) == ("rank", "finished")]
     assert [r["lead_pain"]["pain"] for r in ranks] == ["Slow intake", "No growth story"]
+
+
+def test_researchers_share_the_pages_they_read(monkeypatch):
+    """CrewAI 1.15 stopped saving tool results unless a crew asks for it."""
+    for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "SERPER_API_KEY"):
+        monkeypatch.setenv(key, "test-key")
+    assert ResearchCrew().crew().cache
