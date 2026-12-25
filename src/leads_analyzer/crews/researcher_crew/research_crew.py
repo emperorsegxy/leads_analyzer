@@ -91,5 +91,8 @@ class ResearchCrew:
             agents=self.agents,
             tasks=self.tasks,
             process=Process.sequential,
+            # Three agents read the same company pages. Without this, CrewAI fetches
+            # a page again each time one of them asks for it.
+            cache=True,
             verbose=True,
         )
