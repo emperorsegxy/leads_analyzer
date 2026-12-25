@@ -24,6 +24,8 @@ from leads_analyzer.company_identity import (
     line_is_not_this_company,
 )
 from leads_analyzer.signal_recency import (
+    AS_OF_TAG_RE,
+    DATE_TAG_RE,
     annotate_signal_line,
     annotate_signals,
     format_recency_notes,
@@ -157,8 +159,22 @@ MARKDOWN_TEAM_RE = re.compile(
     r"([A-Z][^\n*]{2,80})"
 )
 YEAR_FOUNDED_RE = re.compile(
-    r"(?:\*\*)?(?:year\s+founded|founded(?:\s+in)?|established(?:\s+in)?)"
+    r"(?:\*\*)?(?:year\s+founded|founded(?:\s+in)?|established(?:\s+in)?|"
+    r"incorporation(?:\s+year)?|incorporated(?:\s+in)?|registration\s+year|"
+    r"registered(?:\s+in)?)"
     r"(?:\*\*)?[:\s*]+(\d{4})",
+    re.IGNORECASE,
+)
+SOURCE_UNVERIFIED_RE = re.compile(
+    r"\[source:\s*([^\]]*?)(?:,?\s*unverified)\s*\]",
+    re.IGNORECASE,
+)
+COMPANY_SIZE_LINE_RE = re.compile(
+    r"\b(?:employees?|staff|headcount|workforce|company size|employee count)\b",
+    re.IGNORECASE,
+)
+MODEL_CONFLICT_SECTION_RE = re.compile(
+    r"^#{1,6}\s+.*lead vs research conflict",
     re.IGNORECASE,
 )
 RENDERED_CONFLICT_RE = re.compile(
@@ -270,6 +286,17 @@ def extract_source_labels(text: str) -> list[str]:
     return labels
 
 
+def clean_source_unverified_tags(text: str) -> str:
+    """Never keep a valid source URL and unverified in the same tag."""
+    def _replace(match: re.Match[str]) -> str:
+        inner = match.group(1).strip(" ,;")
+        if not inner:
+            return "[unverified]"
+        return f"[source: {inner}]"
+
+    return SOURCE_UNVERIFIED_RE.sub(_replace, text or "")
+
+
 def normalize_report_markup(report: str) -> str:
     """Undo LLM formatting that would otherwise read as claims or sources.
 
@@ -284,6 +311,7 @@ def normalize_report_markup(report: str) -> str:
         if TAG_ONLY_LINE_RE.match(line) and not line_has_source(line):
             continue
         line = PLACEHOLDER_SOURCE_RE.sub("[unverified]", line)
+        line = clean_source_unverified_tags(line)
         line = re.sub(r"(\[unverified\])(\s*\[unverified\])+", r"\1", line, flags=re.IGNORECASE)
         out.append(line)
     return "\n".join(out).rstrip() + ("\n" if report else "")
@@ -306,18 +334,36 @@ def line_has_url(line: str) -> bool:
 
 def strip_false_unverified_labels(report: str) -> str:
     """A sourced claim is not unverified. Drop the contradictory tag."""
+    lines = (report or "").splitlines()
     out: list[str] = []
     in_quality = False
-    for line in (report or "").splitlines():
+    for index, line in enumerate(lines):
         if line.strip() == QUALITY_HEADING:
             in_quality = True
-        if in_quality or not line_is_unverified(line) or not line_has_source(line):
-            out.append(line)
+        cleaned_line = clean_source_unverified_tags(line)
+        sourced = line_has_source(cleaned_line) or _following_block_has_source(lines, index)
+        if in_quality or not line_is_unverified(cleaned_line) or not sourced:
+            out.append(cleaned_line)
             continue
-        cleaned = UNVERIFIED_TAG_RE.sub("", line)
+        cleaned = UNVERIFIED_TAG_RE.sub("", cleaned_line)
         cleaned = re.sub(r"\s{2,}", " ", cleaned).rstrip()
         out.append(cleaned)
     return "\n".join(out).rstrip() + ("\n" if report else "")
+
+
+def _following_block_has_source(lines: list[str], index: int) -> bool:
+    """A heading or item is sourced when the next line in its block cites a source."""
+    for nxt in lines[index + 1 : index + 4]:
+        stripped = nxt.strip()
+        if not stripped:
+            break
+        if HEADING_RE.match(stripped) or stripped == QUALITY_HEADING:
+            break
+        if re.match(r"^\d+\.\s+", stripped) or re.match(r"^[-*]\s+\*\*", stripped):
+            break
+        if line_has_source(nxt):
+            return True
+    return False
 
 
 def line_is_unverified(line: str) -> bool:
@@ -385,7 +431,7 @@ def mark_unsourced_claims(report: str) -> tuple[str, list[str]]:
     section = ""
     in_quality = False
 
-    for line in lines:
+    for index, line in enumerate(lines):
         if line.strip() == QUALITY_HEADING:
             in_quality = True
         if in_quality:
@@ -393,12 +439,13 @@ def mark_unsourced_claims(report: str) -> tuple[str, list[str]]:
             continue
 
         section = _current_section(line, section)
+        sourced = line_has_source(line) or _following_block_has_source(lines, index)
         if (
             _looks_like_claim(line)
             and _is_fact_section(section)
             and not _is_gap_section(section)
             and not GAP_HINT_RE.search(line)
-            and not line_has_source(line)
+            and not sourced
             and not line_is_unverified(line)
             and not line_is_inference(line)
         ):
@@ -437,6 +484,28 @@ def label_inferences(report: str) -> tuple[str, list[str]]:
 
 def _parse_int(value: str) -> int:
     return int(value.replace(",", ""))
+
+
+def parse_all_employee_spans(text: str) -> list[tuple[int, int]]:
+    """Every headcount range or point figure on a line, in order."""
+    if not text:
+        return []
+    spans: list[tuple[int, int]] = []
+    for match in EMPLOYEE_RANGE_RE.finditer(text):
+        low = _parse_int(match.group(1))
+        high = _parse_int(match.group(2))
+        span = (min(low, high), max(low, high))
+        if span not in spans:
+            spans.append(span)
+    if spans:
+        return spans
+    for match in EMPLOYEE_POINT_RE.finditer(text):
+        value = _parse_int(match.group(1))
+        span = (value, value)
+        if span not in spans:
+            spans.append(span)
+    bare = parse_employee_span(text)
+    return [bare] if bare else []
 
 
 def parse_employee_span(text: str) -> tuple[int, int] | None:
@@ -643,20 +712,30 @@ def sourced_employee_claims(report: str) -> list[tuple[str, tuple[int, int]]]:
             if span:
                 claims.append((rendered.group(2), span))
             continue
-        if not HEADCOUNT_WORD_RE.search(line) or LEAD_ECHO_RE.search(line):
+        size_line = bool(HEADCOUNT_WORD_RE.search(line) or COMPANY_SIZE_LINE_RE.search(line))
+        if not size_line:
             continue
-        if not line_has_source(line) or line_is_unverified(line):
+        if not line_has_source(line) and not re.search(r"\blinkedin\b|\blead\b", line, re.IGNORECASE):
+            continue
+        if line_is_unverified(line) and not line_has_source(line):
             continue
         claim = URL_RE.sub(" ", SOURCE_TAG_RE.sub(" ", line))
         claim = re.sub(r"\[[^\]]*\]", " ", claim)
-        span = parse_employee_span(claim)
-        if not span:
+        spans = parse_all_employee_spans(claim)
+        if not spans:
             continue
-        match = EMPLOYEE_RANGE_RE.search(claim) or EMPLOYEE_POINT_RE.search(claim)
-        figure = match.group(0).strip() if match else f"{span[0]}-{span[1]}"
         sources = extract_source_labels(line)
-        label = f"{figure} (per {sources[0]})" if sources else figure
-        claims.append((label, span))
+        lead_echo = bool(LEAD_ECHO_RE.search(line) or re.search(r"\blead\s*:", line, re.IGNORECASE))
+        for span in spans:
+            figure = f"{span[0]}-{span[1]}" if span[0] != span[1] else str(span[0])
+            if re.search(r"\bemployees?\b", claim, re.IGNORECASE):
+                figure = f"{figure} employees"
+            # A dual-value line such as "Lead: 11-50 | LinkedIn: 2-10" must keep
+            # the researched figure, not only the first/lead echo.
+            if lead_echo and len(spans) > 1 and span == spans[0]:
+                continue
+            label = f"{figure} (per {sources[0]})" if sources else figure
+            claims.append((label, span))
     return claims
 
 
@@ -795,51 +874,107 @@ def _person_name_from_match(raw_name: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip(" ,;:-")
 
 
+def _span_gap(left_end: int, right_start: int) -> int:
+    return max(0, right_start - left_end)
+
+
+def _name_between(names: list[tuple[re.Match[str], str]], start: int, end: int) -> bool:
+    for match, _person in names:
+        if match.start() >= start and match.end() <= end:
+            return True
+    return False
+
+
+def _title_belongs_to_person(
+    name_match: re.Match[str],
+    title_match: re.Match[str],
+    names: list[tuple[re.Match[str], str]],
+) -> bool:
+    """A title belongs to a person only when no other name sits between them."""
+    if title_match.end() <= name_match.start():
+        gap_start, gap_end = title_match.end(), name_match.start()
+        distance = _span_gap(title_match.end(), name_match.start())
+    elif name_match.end() <= title_match.start():
+        gap_start, gap_end = name_match.end(), title_match.start()
+        distance = _span_gap(name_match.end(), title_match.start())
+    else:
+        return False
+    if _name_between(names, gap_start, gap_end):
+        return False
+    return distance <= 48
+
+
+def _clean_markdown_title(title: str) -> str:
+    text = (title or "").strip(" -–—:|*")
+    text = re.split(r"(?<=[A-Za-z])\s{2,}|\.\s+[A-Z]", text, maxsplit=1)[0]
+    return text.strip(" -–—:|*")
+
+
+def dedupe_person_title_pairs(
+    pairs: list[tuple[str, str, str]],
+) -> list[tuple[str, str, str]]:
+    """Keep one entry per person and equivalent title."""
+    kept: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for person, title, line in pairs:
+        key = (_normalize_text(person), title_core(title) or _normalize_text(title))
+        if not key[0] or key in seen:
+            continue
+        seen.add(key)
+        kept.append((person, title, line))
+    return kept
+
+
 def extract_person_title_pairs(
     text: str,
     company_name: str = "",
 ) -> list[tuple[str, str, str]]:
-    """Return (person, title, source line) mentions from research text."""
+    """Return (person, title, source line) mentions from research text.
+
+    A title is attached only to the person it clearly belongs to. Other names
+    on the same line do not inherit that title.
+    """
     pairs: list[tuple[str, str, str]] = []
-    seen: set[tuple[str, str]] = set()
     for raw_line in (text or "").splitlines():
         line = raw_line.strip()
         if not line or HEADING_RE.match(line):
             continue
-        team = MARKDOWN_TEAM_RE.search(line)
-        if team:
-            person = team.group(1).strip()
-            title = team.group(2).strip(" -–—:|*")
-            if _looks_like_person_name(person, company_name) and title:
-                key = (_normalize_text(person), title_core(title) or _normalize_text(title))
-                if key not in seen:
-                    seen.add(key)
-                    pairs.append((person, title, line))
-                continue
-        titles = list(TITLE_PHRASE_RE.finditer(line))
         masked = _mask_title_phrases(line)
-        names = []
+        names: list[tuple[re.Match[str], str]] = []
         for match in PERSON_NAME_RE.finditer(masked):
             person = _person_name_from_match(match.group(1))
             if _looks_like_person_name(person, company_name):
                 names.append((match, person))
+        team = MARKDOWN_TEAM_RE.search(line)
+        if team and len(names) <= 1:
+            person = team.group(1).strip()
+            title = _clean_markdown_title(team.group(2))
+            if _looks_like_person_name(person, company_name) and title:
+                pairs.append((person, title, line))
+                continue
+        titles = list(TITLE_PHRASE_RE.finditer(line))
         if not names or not titles:
             continue
+        claimed_titles: set[int] = set()
         for name_match, person in names:
+            owned = [
+                title
+                for title in titles
+                if id(title) not in claimed_titles
+                and _title_belongs_to_person(name_match, title, names)
+            ]
+            if not owned:
+                continue
             nearest = min(
-                titles,
+                owned,
                 key=lambda item: min(
                     abs(item.start() - name_match.end()),
                     abs(name_match.start() - item.end()),
                 ),
             )
-            title = nearest.group(1).strip()
-            key = (_normalize_text(person), title_core(title))
-            if key in seen:
-                continue
-            seen.add(key)
-            pairs.append((person, title, line))
-    return pairs
+            claimed_titles.add(id(nearest))
+            pairs.append((person, nearest.group(1).strip(), line))
+    return dedupe_person_title_pairs(pairs)
 
 
 def detect_contact_role_conflicts(
@@ -1003,26 +1138,118 @@ def _lead_founding_year(data: dict[str, str]) -> str:
     return ""
 
 
+def extract_research_founding_years(report: str) -> list[str]:
+    years: list[str] = []
+    for line in _strip_quality_block(report).splitlines():
+        if LEAD_ECHO_RE.search(line) or re.search(r"\blead notes\b|\bper lead\b", line, re.IGNORECASE):
+            continue
+        if MODEL_CONFLICT_SECTION_RE.match(line):
+            continue
+        for match in YEAR_FOUNDED_RE.finditer(line):
+            year = match.group(1)
+            if year not in years:
+                years.append(year)
+        rendered = RENDERED_CONFLICT_RE.search(line)
+        if rendered and re.search(r"year founded|founding|incorporation", line, re.IGNORECASE):
+            year_match = re.search(r"\b((?:19|20)\d{2})\b", rendered.group(2))
+            if year_match and year_match.group(1) not in years:
+                years.append(year_match.group(1))
+    return years
+
+
 def extract_research_founding_year(report: str) -> str:
-    body = _strip_quality_block(report)
-    match = YEAR_FOUNDED_RE.search(body)
-    return match.group(1) if match else ""
+    years = extract_research_founding_years(report)
+    return years[0] if years else ""
 
 
 def detect_founding_year_conflicts(lead: Any, report: str) -> list[FactConflict]:
     data = _as_mapping(lead)
     lead_year = _lead_founding_year(data)
-    research_year = extract_research_founding_year(report)
-    if lead_year and research_year and lead_year != research_year:
-        return [
-            FactConflict(
-                field="founding_year",
-                label="Year founded",
-                lead_value=lead_year,
-                research_value=research_year,
+    if not lead_year:
+        return []
+    conflicts: list[FactConflict] = []
+    for research_year in extract_research_founding_years(report):
+        if research_year != lead_year:
+            conflicts.append(
+                FactConflict(
+                    field="founding_year",
+                    label="Year founded",
+                    lead_value=lead_year,
+                    research_value=research_year,
+                )
             )
-        ]
-    return []
+            break
+    return conflicts
+
+
+def extract_model_conflict_lines(report: str) -> list[str]:
+    """Keep conflict statements the compiler already wrote."""
+    lines = (report or "").splitlines()
+    collected: list[str] = []
+    in_section = False
+    for line in lines:
+        if HEADING_RE.match(line) and "lead vs research conflict" in line.lower():
+            in_section = True
+            continue
+        if in_section and HEADING_RE.match(line):
+            break
+        if not in_section:
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.lower() in {"- none detected", "none detected", "- none"}:
+            continue
+        if re.search(r"conflict|vs\.?|versus|lead input|lead:", stripped, re.IGNORECASE):
+            collected.append(stripped if stripped.startswith("- ") else f"- {stripped}")
+    return collected
+
+
+def merge_model_conflicts(
+    conflicts: list[FactConflict],
+    report: str,
+) -> list[FactConflict]:
+    merged = list(conflicts)
+    known_fields = {item.field for item in merged}
+    field_hints = (
+        ("founding_year", r"year founded|founding|incorporation"),
+        ("employee_count", r"employee|headcount|company size"),
+        ("annual_revenue", r"revenue"),
+        ("location", r"location|headquarters|\bhq\b"),
+        ("website", r"website|domain"),
+        ("industry", r"industry"),
+        ("contact_role", r"contact title|contact role|managing director|ceo"),
+    )
+    for line in extract_model_conflict_lines(report):
+        field = "model_conflict"
+        label = "Lead vs research"
+        for candidate, pattern in field_hints:
+            if re.search(pattern, line, re.IGNORECASE):
+                field = candidate
+                label = candidate.replace("_", " ").title()
+                break
+        if field in known_fields:
+            continue
+        years = re.findall(r"\b(?:19|20)\d{2}\b", line)
+        spans = parse_all_employee_spans(line)
+        lead_value = ""
+        research_value = line
+        rendered = RENDERED_CONFLICT_RE.search(line)
+        if rendered:
+            lead_value, research_value = rendered.group(1), rendered.group(2)
+        elif field == "founding_year" and len(years) >= 2:
+            lead_value, research_value = years[0], years[1]
+        elif field == "employee_count" and len(spans) >= 2:
+            lead_value = f"{spans[0][0]}-{spans[0][1]}"
+            research_value = f"{spans[1][0]}-{spans[1][1]}"
+        merged.append(
+            FactConflict(
+                field=field,
+                label=label if field != "founding_year" else "Year founded",
+                lead_value=lead_value or "see model conflict",
+                research_value=research_value,
+            )
+        )
+        known_fields.add(field)
+    return merged
 
 
 def _website_host(value: str) -> str:
@@ -1079,7 +1306,9 @@ def preserve_leadership_section(
 ) -> str:
     """Keep scraped leadership names and titles in the compiled report."""
     body = report or ""
-    roster = extract_leadership_roster(f"{body}\n{corpus or ''}", company_name)
+    roster = dedupe_person_title_pairs(
+        extract_leadership_roster(f"{body}\n{corpus or ''}", company_name)
+    )
     if not roster:
         return body
     existing = {(_normalize_text(person), title_core(title) or _normalize_text(title)) for person, title, _ in extract_leadership_roster(body, company_name)}
@@ -1367,6 +1596,19 @@ def _quality_block(result: ResearchQualityResult) -> str:
     )
 
 
+def _line_cites_lead_website(line: str, identity: dict[str, str] | None) -> bool:
+    if not identity:
+        return False
+    host = _website_host(identity.get("company_website") or "")
+    if not host:
+        return False
+    for url in extract_urls(line or ""):
+        found = _website_host(url)
+        if found == host or found.endswith("." + host):
+            return True
+    return False
+
+
 def mark_off_company_claims(
     report: str,
     lead: Any = None,
@@ -1385,6 +1627,9 @@ def mark_off_company_claims(
         if in_quality or not _looks_like_claim(line) or line_is_not_this_company(line):
             if line_is_not_this_company(line):
                 rejected.append(re.sub(r"^[-*]\s+", "", line).strip())
+            out.append(line)
+            continue
+        if _line_cites_lead_website(line, identity):
             out.append(line)
             continue
         if not claim_is_about_company(line, identity):
@@ -1606,6 +1851,63 @@ def _identity_rejections_from_quality_block(report: str) -> list[str]:
     return items
 
 
+MONTH_HEADING_RE = re.compile(
+    r"^(?:#{1,6}\s+|\*\*)?"
+    r"(January|February|March|April|May|June|July|August|September|"
+    r"October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|"
+    r"Oct|Nov|Dec)\.?\s+((?:19|20)\d{2})"
+    r"(?:\*\*)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def restore_month_heading_dates(text: str, today: str | date | None = None) -> str:
+    """Keep a month-only heading date instead of a run-date stamp."""
+    from leads_analyzer.signal_recency import parse_as_of_period
+
+    as_of = _as_of_date(today)
+    today_iso = as_of.isoformat()
+    current_span = None
+    out: list[str] = []
+    for line in (text or "").splitlines():
+        heading = MONTH_HEADING_RE.match(line.strip().strip("*").strip())
+        if heading or (
+            HEADING_RE.match(line.strip()) and parse_as_of_period(line) and len(line.strip()) < 48
+        ):
+            current_span = parse_as_of_period(line)
+            out.append(line)
+            continue
+        if HEADING_RE.match(line.strip()):
+            current_span = None
+            out.append(line)
+            continue
+        if not current_span:
+            out.append(line)
+            continue
+        span = parse_as_of_period(line)
+        month_tag = (
+            f"[as-of: {current_span[0].isoformat()} to {current_span[1].isoformat()}]"
+        )
+        updated = line
+        if span and span[0] == as_of and span[1] == as_of:
+            updated = DATE_TAG_RE.sub("", updated)
+            updated = AS_OF_TAG_RE.sub("", updated)
+            updated = re.sub(
+                rf"\[(?:recent|stale|unconfirmed):[^\]]*\]",
+                "",
+                updated,
+                flags=re.IGNORECASE,
+            )
+            updated = re.sub(r"\s{2,}", " ", updated).rstrip()
+            if month_tag.lower() not in updated.lower():
+                updated = f"{updated} {month_tag}"
+        elif span is None and _looks_like_claim(line):
+            if month_tag.lower() not in updated.lower():
+                updated = f"{updated.rstrip()} {month_tag}"
+        out.append(updated)
+    return "\n".join(out).rstrip() + ("\n" if text else "")
+
+
 def review_research(
     report: str,
     lead: Any = None,
@@ -1628,6 +1930,7 @@ def review_research(
     labelled, inferences = label_inferences(marked)
     labelled, identity_rejections = mark_off_company_claims(labelled, lead)
     labelled = strip_false_unverified_labels(labelled)
+    labelled = restore_month_heading_dates(labelled, as_of)
     labelled = annotate_service_relevant_signals(labelled, as_of)
     labelled = annotate_dated_event_lines(labelled, as_of)
     labelled = rewrite_sources_section(labelled)
@@ -1641,7 +1944,9 @@ def review_research(
         if item not in identity_rejections:
             identity_rejections.append(item)
     annotated_signals = annotate_recent_signals(recent_signals, labelled, as_of, lead)
+    annotated_signals = restore_month_heading_dates(annotated_signals, as_of)
     conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
+    conflicts = merge_model_conflicts(conflicts, labelled)
     labelled = inject_conflict_section(labelled, conflicts)
     contradictions = detect_contradictions(labelled, annotated_signals)
     recency_notes = format_recency_notes(

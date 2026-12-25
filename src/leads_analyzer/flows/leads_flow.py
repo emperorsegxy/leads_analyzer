@@ -277,6 +277,11 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             profile,
             self.state.research_report,
             self.state.recent_signals,
+            lead={
+                "contact_name": self.state.contact_name,
+                "contact_title": self.state.contact_title,
+            },
+            title_check=self.state.contact_title_check,
         )
 
         self.state.buyer_context = profile.buyer_context

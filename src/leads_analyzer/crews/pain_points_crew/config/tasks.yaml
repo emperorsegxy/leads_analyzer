@@ -26,10 +26,12 @@ buyer_context_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    {contact_title_check}
     A sourced claim may be used as fact. An [unverified] claim is not
     established. An [inference: ...] is not a finding. If headcount or
     another field is disputed, do not build the buyer portrait on one
-    side of the conflict.
+    side of the conflict. If the contact title is disputed, refer to
+    {contact_name} by name only and do not assert {contact_title}.
 
     SIGNAL RECENCY
     {recency_notes}

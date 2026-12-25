@@ -32,12 +32,12 @@ SOURCE_TAG_RE = re.compile(r"\[source:\s*([^\]]+)\]", re.IGNORECASE)
 INFERENCE_TAG_RE = re.compile(r"\[inference(?::[^\]]*)?\]", re.IGNORECASE)
 NOT_THIS_COMPANY_RE = re.compile(r"\[not this company\]", re.IGNORECASE)
 METADATA_LINE_RE = re.compile(
-    r"(?:\*\*)?(?:date compiled|compiled on|report date|year founded|"
+    r"(?:\*\*)?(?:date compiled|compiled date|compiled on|report date|year founded|"
     r"founded(?:\s+in)?|headquarters location)(?:\*\*)?\s*:",
     re.IGNORECASE,
 )
 FOUNDED_BACKGROUND_RE = re.compile(
-    r"\b(?:year founded|founded in|date compiled)\b",
+    r"\b(?:year founded|founded in|date compiled|compiled date)\b",
     re.IGNORECASE,
 )
 TABLE_ROW_RE = re.compile(r"^\s*\|.+\|\s*$")
@@ -792,6 +792,8 @@ def _iter_report_recency_lines(report: str) -> list[str]:
             in_conflicts = "conflict" in title
             continue
         if in_gaps or in_sources or in_conflicts or not stripped or stripped in {"---", "***"}:
+            continue
+        if looks_like_report_metadata(stripped):
             continue
         body = re.sub(r"^[-*]\s+", "", stripped)
         body = re.sub(r"^\d+\.\s+", "", body).strip()

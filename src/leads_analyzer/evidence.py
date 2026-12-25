@@ -233,7 +233,47 @@ def relabel_pain_evidence(
     return pain
 
 
-def sanitize_pain_profile(profile: Any, report: str, recent_signals: str = "") -> Any:
+def avoid_disputed_contact_title(
+    text: str,
+    contact_name: str = "",
+    contact_title: str = "",
+    title_disputed: bool = False,
+) -> str:
+    """Do not assert a disputed lead title in buyer context."""
+    if not text or not title_disputed or not contact_title:
+        return text
+    cleaned = text
+    title = re.escape(contact_title.strip())
+    name = re.escape(contact_name.strip()) if contact_name else ""
+    if name:
+        cleaned = re.sub(
+            rf"\b{name}\s*,\s*{title}\b",
+            contact_name.strip(),
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(
+            rf"\b{name}\s+as\s+(?:the\s+)?{title}\b",
+            contact_name.strip(),
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+    cleaned = re.sub(
+        rf"\b(?:the\s+)?{title}\b",
+        "the buyer",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def sanitize_pain_profile(
+    profile: Any,
+    report: str,
+    recent_signals: str = "",
+    lead: Any = None,
+    title_check: str = "",
+) -> Any:
     operational = getattr(profile, "operational_pain_points", None) or []
     strategic = getattr(profile, "strategic_pain_points", None) or []
     for pain in list(operational) + list(strategic):
@@ -246,6 +286,24 @@ def sanitize_pain_profile(profile: Any, report: str, recent_signals: str = "") -
     context = str(getattr(profile, "buyer_context", "") or "")
     if text_reuses_excluded_claim(context, report):
         profile.buyer_context = strip_excluded_from_text(context, report)
+        context = profile.buyer_context
+    contact_name = ""
+    contact_title = ""
+    if isinstance(lead, Mapping):
+        contact_name = str(lead.get("contact_name") or "")
+        contact_title = str(lead.get("contact_title") or "")
+    elif lead is not None:
+        contact_name = str(getattr(lead, "contact_name", "") or "")
+        contact_title = str(getattr(lead, "contact_title", "") or "")
+    disputed = "disagrees with the lead input" in (title_check or "") or (
+        "Contact title" in (report or "") and "disputed" in (report or "").lower()
+    )
+    profile.buyer_context = avoid_disputed_contact_title(
+        context,
+        contact_name,
+        contact_title,
+        disputed,
+    )
     angle = str(getattr(profile, "messaging_angle", "") or "")
     if text_reuses_excluded_claim(angle, report):
         profile.messaging_angle = strip_excluded_from_text(angle, report)
