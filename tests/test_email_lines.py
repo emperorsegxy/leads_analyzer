@@ -44,6 +44,8 @@ REPORT = """\
 - Relaunched its plan [source: https://a.example/x] [recent: dated 2026-09-01]
 - Growth stage: Scale-up [inference: many projects]
 - Employees: 40
+1. **Opened in Kigali** [source: https://a.example/k]
+ [source: https://a.example/alone]
 ## Lead vs Research Conflicts
 - Founded in 2019 [source: https://a.example/z]
 """
@@ -54,6 +56,7 @@ def test_only_sourced_claims_count_as_evidence_and_each_counts_once():
     assert [(e.kind, e.text) for e in evidence] == [
         ("signal", "Relaunched its plan"),
         ("fact", "Headquarters: Nairobi"),
+        ("fact", "Opened in Kigali"),
     ]
 
 

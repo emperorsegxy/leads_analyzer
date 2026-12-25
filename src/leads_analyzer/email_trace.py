@@ -36,6 +36,10 @@ def collect_evidence(recent_signals: str, report: str) -> list[Evidence]:
         if not tags.get("source") or NOT_EVIDENCE & set(tags):
             continue
         text = plain(TAG.sub("", line).replace("**", "")).strip(" -.")
+        # The report numbers some items, which would clash with the numbers given to the tracer.
+        text = re.sub(r"^\d+\.\s+", "", text)
+        if not text:
+            continue
         # A signal is often in the report too. The first one is kept.
         found.setdefault(re.sub(r"\W+", "", text.lower())[:60], Evidence(kind, text, tags["source"]))
     return list(found.values())
