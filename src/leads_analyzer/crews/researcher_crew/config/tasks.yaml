@@ -10,12 +10,29 @@ company_profile_task:
     - Primary industry and any secondary industries they serve
     - Company size (employee count range) and growth stage (startup /
       scale-up / enterprise)
+    - Leadership roster: every named executive or team member and their
+      current title from the company team, about, or leadership page
     - A 2-3 sentence summary of what the company does and who it serves
 
     Use the company website ({company_website}) as your primary source,
     supplemented by LinkedIn, Crunchbase, and any news coverage you find.
-    Use the search and scrape tools. Keep the URL or named source for
-    every key fact.
+    Scrape the team, about, and leadership pages and keep every scraped
+    name and title. Use the search and scrape tools. Keep the full URL
+    for every key fact. Prefer simple unquoted search terms. If a search
+    fails, retry with simpler terms rather than dropping the finding.
+
+    COMPANY IDENTITY
+    Confirm every source and fact is about {company_name}
+    ({company_website}), not a look-alike. A shared ticker, acronym, or
+    similar name that belongs to another company is not this company.
+    General industry or sector news is not news about {company_name}.
+    Use the lead fields — name, website, location, industry, contact —
+    to judge identity. If a hit is about a different organisation, discard
+    it. If you cannot confirm the hit is this company, write "not found"
+    rather than filling the gap. A real article may mention the wider
+    industry alongside {company_name}; keep it when the company itself is
+    the subject. A short acronym that is part of this company's own name
+    is not, by itself, a look-alike.
 
     LEAD-SUPPLIED FACTS — compare, do not copy blindly
     - Contact: {contact_name}, {contact_title}
@@ -28,15 +45,20 @@ company_profile_task:
 
     If a sourced finding disagrees with a lead-supplied fact, keep both
     values and say they conflict. Do not silently replace one with the other.
+    Do not settle a conflict with a guessed middle value or an "effective
+    range". If a fact cannot be confirmed, write "not found".
     If research names a different person or a different role for
     {contact_name}, record both the lead title and the researched role.
-    Do not rewrite the lead contact as someone else.
+    Keep the scraped or researched title; do not replace it with the
+    stale lead-input title. Do not rewrite the lead contact as someone
+    else.
 
     CITATION RULES
-    - Every key factual claim needs a source: a URL or a named source
-      such as the company site, LinkedIn, or a news outlet.
+    - Every key factual claim needs a source URL. A bare publication
+      name without a URL is incomplete.
     - Put the citation on the same line as the claim, using
-      [source: URL or named source].
+      [source: https://...]. If you only have a named source, still
+      record the name and mark the citation [missing URL].
     - If you cannot find a source, write the claim and mark it
       [unverified]. Do not state an unsourced claim as fact.
     - If you interpret a fact rather than quoting it, mark the line
@@ -66,7 +88,8 @@ company_profile_task:
   expected_output: >
     A structured company profile containing: company name, founded year,
     HQ location, all operational geographies, primary and secondary
-    industries, employee count range, growth stage, and a brief description.
+    industries, employee count range, growth stage, leadership names and
+    titles, and a brief description.
     Format as clearly labelled fields, not prose. Each key fact must end
     with [source: URL or named source] or [unverified]. Time-sensitive
     claims also need [date: ...] or [as-of: ...], or
@@ -81,20 +104,24 @@ company_profile_task:
 
 financial_research_task:
   description: >
-    Today is {today}. Estimate the annual revenue range for {company_name} using publicly
-    available signals. Do not fabricate figures — only use evidence you
-    can cite.
+    Today is {today}. Find company-specific annual revenue evidence for
+    {company_name} ({company_website}). Do not fabricate figures — only
+    use evidence you can cite.
 
-    Signals to investigate:
-    - Disclosed funding rounds and total capital raised (Crunchbase,
-      press releases)
-    - Employee headcount as a proxy (LinkedIn, company site)
-    - Pricing pages or contract sizes mentioned in case studies
-    - Revenue multiples typical for their industry and stage
-    - Any analyst estimates, media reports, or SEC filings if available
+    Company-specific financial evidence means a figure that is about this
+    company: a filing, audited or published accounts, a disclosed revenue
+    or turnover number, a company-reported figure, or a funding amount
+    tied to {company_name}.
 
-    Produce a low / mid / high revenue estimate range and explain the
-    signals that drive each bound.
+    Do not treat these as company revenue:
+    - salary sites or average-salary pages
+    - industry multiples or typical revenue for the sector
+    - headcount, office footprint, or pricing pages used as a proxy
+    - look-alike companies that share a ticker, acronym, or similar name
+
+    If you find no company-specific financial evidence, write
+    "Revenue: not found" and say revenue is unknown. Do not invent a
+    low / mid / high range from generic data.
 
     LEAD-SUPPLIED FACTS — compare, do not copy blindly
     - Employees: {employee_count}
@@ -102,7 +129,9 @@ financial_research_task:
     - Funding stage: {funding_stage}
 
     If researched headcount or revenue disagrees with the lead input,
-    keep both figures and flag the conflict.
+    keep both figures and flag the conflict. Do not settle the conflict
+    with a guessed middle value. If revenue is not found, say so; do not
+    invent a range to compare with the lead input.
 
     CITATION RULES
     - Every revenue figure, headcount figure, funding amount, and other
@@ -125,15 +154,19 @@ financial_research_task:
     commercial systems, a startup preparing to fundraise. This is context,
     not a scoring input — do not let it change your revenue estimate.
   expected_output: >
-    Revenue range estimate (e.g. $5M–$20M ARR) with a confidence level
-    (low / medium / high), a bullet list of the evidence signals used,
-    and a one-sentence rationale for the range. Each figure and signal
-    must carry [source: URL or named source] or [unverified]. Flag if no
-    reliable signals could be found. Flag any conflict with the
-    lead-supplied employee count or revenue. Funding and investment
-    events must include a date or as-of period. End with a short
-    "Service-Relevant Signals" note on anything observed that echoes a
-    catalogue trigger, or "none observed." Date each of those signals.
+    Either a company-specific revenue figure or range with a confidence
+    level (low / medium / high), the cited company evidence, and a
+    one-sentence rationale; or "Revenue: not found" and "revenue is
+    unknown" when no company-specific financial evidence exists. Do not
+    output a low / mid / high estimate built from salary benchmarks,
+    industry multiples, or headcount proxies. Each figure and signal
+    must carry [source: URL or named source] or [unverified]. Flag any
+    conflict with the lead-supplied employee count or revenue, keeping
+    both values and without a guessed middle figure. Funding and
+    investment events must include a date or as-of period. End with a
+    short "Service-Relevant Signals" note on anything observed that
+    echoes a catalogue trigger, or "none observed." Date each of those
+    signals.
   agent: financial_analyst
 
 services_research_task:
@@ -153,7 +186,9 @@ services_research_task:
     Use the company website ({company_website}), product pages, case
     studies, G2/Capterra reviews, and job postings as sources. Keep the
     URL or named source for each product, differentiator, and review
-    finding.
+    finding. Confirm each source is about {company_name}, not a
+    look-alike with a shared ticker, acronym, or similar name. If a
+    product or review cannot be tied to this company, write "not found".
 
     CITATION RULES
     - Each product, differentiator, partnership, and review finding needs
@@ -193,14 +228,22 @@ research_report_task:
 
     The report must be structured with clearly labelled sections and must
     not introduce any new claims — only synthesise what was found in the
-    earlier tasks. Keep each claim's source tag. If an earlier claim has
-    no source, mark it [unverified] rather than dropping the tag.
-    Highlight any gaps where information could not be confirmed. Also
-    compile a Service-Relevant Signals section from the notes surfaced in
+    earlier tasks. Keep each claim's source tag and URL. If an earlier
+    claim has no source, mark it [unverified] rather than dropping the
+    tag. Do not mark a claim [unverified] when it already has a URL or
+    named source. Preserve every scraped leadership name and title from
+    the earlier tasks, including titles that differ from the lead input.
+    Highlight any gaps where information could not be confirmed. Write
+    "not found" for missing company facts, including revenue, rather than
+    filling the gap with an estimate. Drop look-alike hits and sector
+    news that is not about {company_name}. Also compile a
+    Service-Relevant Signals section from the notes surfaced in
     the company, financial, and services research above — do not introduce
     anything new there either. Keep each signal's date or as-of period.
     If a time-sensitive claim elsewhere in the report has a date, keep
     that date on the same line. Do not drop dates while compiling.
+    Do not date an inference with {today} or the report compile date.
+    Date Compiled and Year Founded are report metadata, not signals.
 
     LEAD-SUPPLIED FACTS
     - Contact: {contact_name}, {contact_title}
@@ -211,9 +254,10 @@ research_report_task:
 
     If the compiled research disagrees with a lead-supplied fact, add a
     Lead vs Research Conflicts note that shows both values. Do not pick
-    one silently. If research names a different person or a different
-    role for {contact_name}, keep the lead contact unchanged and list
-    both the lead title and the researched role.
+    one silently. Do not settle a conflict with a guessed middle value
+    or an "effective range". If research names a different person or a
+    different role for {contact_name}, keep the lead contact unchanged
+    and list both the lead title and the researched role.
 
     CITATION AND INFERENCE RULES
     - Key factual claims keep [source: URL or named source] or are marked
@@ -229,25 +273,44 @@ research_report_task:
   expected_output: >
     A complete company intelligence report in markdown with the following
     sections:
-    1. Company Overview (profile facts, each with a source or [unverified])
+    1. Company Overview (profile facts, each with a source URL or [unverified])
     2. Geographic Presence (all regions and offices, each sourced)
     3. Industries Served
-    4. Revenue Range (with confidence, evidence, and sources)
+    4. Revenue Range (company-specific figure with confidence, evidence,
+       and sources; otherwise "Revenue: not found" and revenue unknown)
     5. Products & Services (service map summary, each item sourced)
     6. Key Differentiators (each sourced)
-    7. Research Gaps (anything that could not be confirmed)
-    8. Service-Relevant Signals (compiled from the earlier tasks, or
+    7. Leadership (every scraped or researched name and current title,
+       each with a source URL when available)
+    8. Research Gaps (anything that could not be confirmed)
+    9. Service-Relevant Signals (compiled from the earlier tasks, or
        "none observed"; each signal dated or marked undated; inferences
        labelled)
-    9. Lead vs Research Conflicts (both values, or "none detected")
-    10. Sources (the URLs and named sources used)
+    10. Lead vs Research Conflicts (both values, with no guessed middle
+       figure, or "none detected")
+    11. Sources (full URLs for every cited source; flag named sources
+       that still lack a URL; do not list uncited sources)
   agent: lead_researcher
 
 recent_signals_task:
   description: >
     Today is {today}. Search for the most recent public signals about
-    {company_name} covering roughly the last 6–12 months before {today}.
-    Judge recency against {today}, not against the article's own wording.
+    {company_name} ({company_website}) covering roughly the last 6–12
+    months before {today}. Judge recency against {today}, not against
+    the article's own wording.
+
+    COMPANY IDENTITY
+    Keep a signal only when it is about {company_name}, judged from the
+    lead name, website, location, industry, and contact. Discard
+    look-alikes: a shared ticker, acronym, or similar name that belongs
+    to another company. Discard general industry or sector news presented
+    as news about {company_name}. If company-specific news is not found,
+    say "not found" rather than substituting sector trends. A real news
+    article may mention the wider industry alongside {company_name};
+    keep it when the company is the subject. A short acronym that is
+    part of this company's own name is not, by itself, a look-alike.
+    Do not date an inference with {today}. Date Compiled and Year
+    Founded are not recent signals.
 
     Look for:
     - Funding announcements or investment news

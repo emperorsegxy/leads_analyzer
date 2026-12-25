@@ -556,7 +556,8 @@ def test_orphan_tag_lines_are_dropped_but_source_list_entries_stay():
     result = review_research(report, today="2026-12-24")
     body = result.report.split("## Research Quality Checks", 1)[0]
     assert "[date: 2026-01-20]" not in body
-    assert "- [source: https://en.wikipedia.org/wiki/Paystack]" in body
+    # Intentional: Sources now keep the cited URL itself, not a leftover tag-only line.
+    assert "https://en.wikipedia.org/wiki/Paystack" in body
 
 
 def test_paystack_shaped_report_is_stable_when_reviewed_twice():

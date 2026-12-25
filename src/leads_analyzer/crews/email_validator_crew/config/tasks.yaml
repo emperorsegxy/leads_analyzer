@@ -16,6 +16,11 @@ criteria_check_task:
     greeting line and the sign-off. Use this number; do not recount.)
 
     CONTACT: {contact_name}, {contact_title} at {company_name}
+    CONTACT TITLE CHECK
+    {contact_title_check}
+    SENDER: {sender_name}, {sender_title}, {sender_company}
+    If {sender_name} matches a person listed at {company_name}, note a
+    non-blocking reviewer warning. Do not fail the email for that overlap.
 
     LEAD CONTEXT FOR FACT-CHECKING
     - Lead pain: {lead_pain}
@@ -45,6 +50,9 @@ criteria_check_task:
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    {contact_title_check}
+    A claim tagged [not this company] is not evidence. If the email
+    asserts such a claim, GROUNDED fails.
 
     SIGNAL RECENCY
     {recency_notes}
@@ -278,9 +286,16 @@ validation_verdict_task:
     RESEARCH REPORT:
     {research_report}
 
+    CONTACT TITLE CHECK
+    {contact_title_check}
+    SENDER: {sender_name}, {sender_title}, {sender_company}
+
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    {contact_title_check}
+    A claim tagged [not this company] is not evidence. If the email
+    asserts such a claim, GROUNDED fails.
 
     SIGNAL RECENCY
     {recency_notes}

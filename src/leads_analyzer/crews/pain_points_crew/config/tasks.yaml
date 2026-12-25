@@ -18,17 +18,20 @@ buyer_context_task:
     - Recent signals: {recent_signals}
     - Notes: {notes}
 
-    RESEARCH REPORT (ground every claim in this report or the lead fields;
-    use search tools only to confirm a fact that the report leaves open):
+    RESEARCH REPORT (checked after review_research; ground every claim in
+    this report or the lead fields. Do not run independent web searches.
+    Do not introduce a finding that is not already in this checked report):
     {research_report}
 
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
+    {contact_title_check}
     A sourced claim may be used as fact. An [unverified] claim is not
     established. An [inference: ...] is not a finding. If headcount or
     another field is disputed, do not build the buyer portrait on one
-    side of the conflict.
+    side of the conflict. If the contact title is disputed, refer to
+    {contact_name} by name only and do not assert {contact_title}.
 
     SIGNAL RECENCY
     {recency_notes}
@@ -77,16 +80,21 @@ operational_pain_task:
     - Recent signals: {recent_signals}
     - Notes: {notes}
 
-    RESEARCH REPORT (ground every claim in this report or the lead fields;
-    use search tools only to confirm a fact that the report leaves open):
+    RESEARCH REPORT (checked after review_research; ground every claim in
+    this report or the lead fields. Do not run independent web searches.
+    Do not introduce a finding that is not already in this checked report):
     {research_report}
 
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
     Mark a pain as observed only when it traces to a sourced public
-    signal. An [unverified] report line is not enough. If signals in the
-    report contradict each other, do not collapse them into one pain.
+    signal in the checked research report and that signal carries a
+    verifiable URL that directly supports the pain. A publication name
+    without a URL is not enough. An [unverified] report line is not
+    enough. An inference or hypothesis is never Observed. If signals in
+    the report contradict each other, do not collapse them into one pain.
+    Do not use a claim tagged [not this company] as evidence.
 
     SIGNAL RECENCY
     {recency_notes}
@@ -102,14 +110,16 @@ operational_pain_task:
       team strain)
     - Urgency: high / medium / low
     - Evidence type — be honest:
-        observed: directly evidenced by a named public signal (press
-          release, job posting, news item, product launch, funding
-          announcement). Name the exact signal.
+        observed: directly evidenced by a named public signal in the
+          checked research report, with a URL that supports this exact
+          pain. Name the exact signal and URL.
         inferred: logically derived from observed signals but not
           directly stated anywhere. Describe what you inferred from
           and why the inference is reasonable.
-      If you cannot name a specific public signal, it is inferred —
-      do not mark something as observed just because it sounds plausible.
+      If you cannot name a specific public signal with a supporting URL,
+      it is inferred — do not mark something as observed just because it
+      sounds plausible. Speculative claims such as leads going unworked
+      or no single owner are inferred unless a sourced URL states them.
 
     OUR SERVICE CATALOGUE
     {service_catalogue}
@@ -149,16 +159,21 @@ strategic_pain_task:
     - Recent signals: {recent_signals}
     - Notes: {notes}
 
-    RESEARCH REPORT (ground every claim in this report or the lead fields;
-    use search tools only to confirm a fact that the report leaves open):
+    RESEARCH REPORT (checked after review_research; ground every claim in
+    this report or the lead fields. Do not run independent web searches.
+    Do not introduce a finding that is not already in this checked report):
     {research_report}
 
     FACT QUALITY
     {citation_notes}
     {fact_conflicts}
     Mark a challenge as observed only when it traces to a sourced public
-    signal. Treat [inference: ...] lines as inferences. If the report
-    flags a contradiction, keep that contradiction visible.
+    signal in the checked research report and that signal carries a
+    verifiable URL that directly supports the challenge. Treat
+    [inference: ...] lines as inferences. Never label an inference
+    Observed. If the report flags a contradiction, keep that
+    contradiction visible. Do not use a claim tagged [not this company]
+    as evidence.
 
     SIGNAL RECENCY
     {recency_notes}
@@ -173,13 +188,14 @@ strategic_pain_task:
     - The internal gap that makes it hard to respond
     - Urgency: high / medium / low
     - Evidence type — be honest:
-        observed: directly evidenced by a named public signal (press
-          release, news item, regulatory filing, funding announcement,
-          executive statement). Name the exact signal.
+        observed: directly evidenced by a named public signal in the
+          checked research report, with a URL that supports this exact
+          challenge. Name the exact signal and URL.
         inferred: logically derived from observed signals but not
           directly stated. Describe what you inferred from and why
           the inference holds.
-      If you cannot name a specific public signal, it is inferred.
+      If you cannot name a specific public signal with a supporting URL,
+      it is inferred.
 
     OUR SERVICE CATALOGUE
     {service_catalogue}
@@ -210,9 +226,12 @@ pain_points_synthesis_task:
     {company_name}.
 
     Do not introduce new claims. Compile and sharpen what the other
-    agents found. Keep observed pains tied to sourced signals. If a
-    pain rests on an unverified report line or a disputed lead field,
-    mark it inferred. Identify the single most urgent pain — the one most
+    agents found from the checked research report. Keep observed pains
+    tied to sourced signals that carry a supporting URL. If a pain
+    rests on an unverified report line, a disputed lead field, a
+    publication name without a URL, or an inference, mark it inferred.
+    Never label an inference Observed. Drop any pain that reuses a
+    claim tagged [not this company]. Identify the single most urgent pain — the one most
     likely to make this buyer pick up the phone or reply to an email
     today. primary_trigger must rest on a sourced signal dated within 12
     months of {today}. If the only available hooks are stale or undated,
