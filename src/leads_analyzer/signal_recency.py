@@ -46,6 +46,11 @@ HEADING_RE = re.compile(r"^#{1,6}\s+")
 QUALITY_HEADING = "## Research Quality Checks"
 
 ISO_DATE_RE = re.compile(r"\b((?:19|20)\d{2})-(\d{2})(?:-(\d{2}))?\b")
+ISO_DATE_RANGE_RE = re.compile(
+    r"\b((?:19|20)\d{2}-\d{2}-\d{2})\s*(?:to|through|–|—)\s*"
+    r"((?:19|20)\d{2}-\d{2}-\d{2})\b",
+    re.IGNORECASE,
+)
 MONTH_YEAR_RE = re.compile(
     r"\b(January|February|March|April|May|June|July|August|September|"
     r"October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|"
@@ -227,6 +232,12 @@ def parse_as_of_period(text: str) -> tuple[date, date] | None:
     raw = text or ""
     tagged = DATE_TAG_RE.search(raw) or AS_OF_TAG_RE.search(raw)
     haystack = tagged.group(1) if tagged else raw
+
+    iso_range = ISO_DATE_RANGE_RE.search(haystack)
+    if iso_range:
+        start = date.fromisoformat(iso_range.group(1))
+        end = date.fromisoformat(iso_range.group(2))
+        return (min(start, end), max(start, end))
 
     iso = ISO_DATE_RE.search(haystack)
     if iso:

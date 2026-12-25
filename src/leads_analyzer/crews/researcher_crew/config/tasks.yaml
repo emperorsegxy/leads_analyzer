@@ -11,7 +11,10 @@ company_profile_task:
     - Company size (employee count range) and growth stage (startup /
       scale-up / enterprise)
     - Leadership roster: every named executive or team member and their
-      current title from the company team, about, or leadership page
+      current title from the company team, about, or leadership page.
+      Record people only. Do not list place names, city fragments,
+      organisations, or products as leaders. Keep one entry per person
+      and prefer the fullest sourced title.
     - A 2-3 sentence summary of what the company does and who it serves
 
     Use the company website ({company_website}) as your primary source,
@@ -231,8 +234,12 @@ research_report_task:
     earlier tasks. Keep each claim's source tag and URL. If an earlier
     claim has no source, mark it [unverified] rather than dropping the
     tag. Do not mark a claim [unverified] when it already has a URL or
-    named source. Preserve every scraped leadership name and title from
+    named source.     Preserve every scraped leadership name and title from
     the earlier tasks, including titles that differ from the lead input.
+    Leadership entries must be people with roles, not places, products,
+    or organisations. Keep one line per person and the fullest title.
+    If Year Founded conflicts with the lead input, do not present the
+    lead year as a sourced header fact.
     Highlight any gaps where information could not be confirmed. Write
     "not found" for missing company facts, including revenue, rather than
     filling the gap with an estimate. Drop look-alike hits and sector

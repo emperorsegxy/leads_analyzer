@@ -153,6 +153,47 @@ def source_has_verifiable_url(source_signal: str, report: str = "", recent_signa
     return False
 
 
+ABSENCE_CLAIM_RE = re.compile(
+    r"\b(?:no (?:public )?evidence|no standardi[sz]ed|no single|"
+    r"lacks?(?:\s+a|\s+an|\s+the)?|lack of|without (?:a |any )?"
+    r"(?:standard(?:ised|ized)?|named|public)|does not have|do not have|"
+    r"has no |have no )\b",
+    re.IGNORECASE,
+)
+UNGROUNDED_OPERATIONAL_RE = re.compile(
+    r"\b(?:board-facing|this quarter|kpis?|underwriting(?:\s+workflow)?|"
+    r"eligibility criteria|employer intake|standardi[sz]ed|"
+    r"named corporate employer|intake workflow)\b",
+    re.IGNORECASE,
+)
+
+
+def _cited_research_text(
+    source_signal: str,
+    report: str,
+    recent_signals: str = "",
+) -> str:
+    urls = set(extract_urls(source_signal or ""))
+    cited: list[str] = []
+    for line in sourced_report_lines(report, recent_signals):
+        if urls and set(extract_urls(line)) & urls:
+            cited.append(line)
+    return "\n".join(cited)
+
+
+def pain_claim_is_grounded_in_cited_line(description: str, cited_text: str) -> bool:
+    """Observed pains cannot add absence claims or operational specifics."""
+    claim = description or ""
+    cited = cited_text or ""
+    if ABSENCE_CLAIM_RE.search(claim) and not ABSENCE_CLAIM_RE.search(cited):
+        return False
+    for match in UNGROUNDED_OPERATIONAL_RE.finditer(claim):
+        phrase = match.group(0)
+        if phrase.lower() not in cited.lower():
+            return False
+    return True
+
+
 def observed_pain_is_supported(
     description: str,
     source_signal: str,
@@ -174,6 +215,9 @@ def observed_pain_is_supported(
         research_urls = set(extract_urls(f"{report or ''}\n{recent_signals or ''}"))
         if not any(url in research_urls for url in source_urls):
             return False
+    cited = _cited_research_text(source_signal, report, recent_signals)
+    if not pain_claim_is_grounded_in_cited_line(description, cited or source_signal):
+        return False
     claim_tokens = _distinctive_tokens(f"{description} {source_signal}")
     if not claim_tokens:
         return True
