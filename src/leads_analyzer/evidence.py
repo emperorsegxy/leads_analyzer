@@ -12,6 +12,7 @@ from typing import Any, Iterable, Mapping
 from leads_analyzer.company_identity import NOT_THIS_COMPANY_TAG, line_is_not_this_company
 from leads_analyzer.research_quality import (
     QUALITY_HEADING,
+    UNCONFIRMED_COMPANY,
     SOURCE_TAG_RE,
     URL_RE,
     extract_urls,
@@ -59,7 +60,10 @@ def excluded_claim_lines(report: str) -> list[str]:
 
 
 def strip_excluded_claims(text: str) -> str:
-    """Drop lines tagged [not this company] so later stages cannot reuse them."""
+    """
+    Drop claims about another company, and ones that may be, so later stages cannot
+    build on them. They stay in the report for a person to read.
+    """
     out: list[str] = []
     skipping_rejected_section = False
     for line in (text or "").splitlines():
@@ -74,7 +78,7 @@ def strip_excluded_claims(text: str) -> str:
                 skipping_rejected_section = False
             else:
                 continue
-        if line_is_not_this_company(line):
+        if line_is_not_this_company(line) or UNCONFIRMED_COMPANY in line:
             continue
         out.append(line)
     cleaned = "\n".join(out).rstrip()

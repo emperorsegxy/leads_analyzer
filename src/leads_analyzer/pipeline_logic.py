@@ -146,6 +146,14 @@ def extract_research_report(crew_result: Any) -> str:
     return raw
 
 
+def task_text(crew_result: Any, name: str) -> str:
+    """What one task of a crew wrote."""
+    for task in getattr(crew_result, "tasks_output", None) or []:
+        if getattr(task, "name", None) == name:
+            return str(getattr(task, "raw", "") or "")
+    return ""
+
+
 def extract_research_corpus(crew_result: Any) -> str:
     """All research task texts, so compile cannot drop earlier scraped facts."""
     parts: list[str] = []
@@ -166,6 +174,49 @@ def criterion_verdict(criterion: Any) -> str:
     if isinstance(criterion, Mapping):
         return str(criterion.get("verdict") or "fail").strip().lower()
     return str(getattr(criterion, "verdict", "fail") or "fail").strip().lower()
+
+
+# "**ON BUSINESS** Verdict: **pass** Score: 8/10", with or without line breaks and bold.
+CHECK_RE = re.compile(
+    r"^[\W\d]*(grounded|warm|genuinely[ _]human|kind|brief|on[ _]business|specific|urgent|style)"
+    r"\b[\W_]*(?:verdict\W*)?(pass|fail)(?:ed)?\b(?:\W*(?:score\W*)?(\d{1,2})\s*/\s*10)?",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def checkers_verdicts(text: str) -> dict[str, tuple[str, int | None]]:
+    """What the criteria checker decided for each check: pass or fail, and the score."""
+    found: dict[str, tuple[str, int | None]] = {}
+    for name, verdict, score in CHECK_RE.findall(text or ""):
+        found.setdefault(
+            re.sub(r"[ _]+", "_", name.lower()), (verdict.lower(), int(score) if score else None)
+        )
+    return found
+
+
+def use_checkers_verdicts(validation: Any, text: str) -> Any:
+    """
+    The checker reads the email against each rule. The judge only writes the result up,
+    but it sometimes turns a pass into a fail, or the other way round, while copying the
+    same score and evidence. The checker's decision counts.
+    """
+    changes: dict[str, Any] = {}
+    for name, (verdict, score) in checkers_verdicts(text).items():
+        check = getattr(validation, name)
+        if criterion_verdict(check) == verdict:
+            continue
+        same = {"verdict": verdict, "score": score or check.score}
+        changes[name] = check.model_copy(update={**same, **({"feedback": ""} if verdict == "pass" else {})})
+    if not changes:
+        return validation
+    fixed = validation.model_copy(update=changes)
+    if email_passes(fixed):
+        fixed = fixed.model_copy(
+            update={
+                "verdict": "passed", "blocking_issues": [], "rewrite_direction": "", "residual_issues": [],
+            }
+        )
+    return fixed
 
 
 def email_passes(validation: Any) -> bool:

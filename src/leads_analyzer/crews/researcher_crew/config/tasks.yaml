@@ -77,6 +77,10 @@ company_profile_task:
     - If you cannot find a date, mark the claim
       [undated: not confirmed recent]. Do not call it recent.
     - Compare each date with {today}. Older than 12 months is stale.
+    - {today} is the day you are looking, not the day something happened.
+      Never put it on a claim unless the page itself shows that date. For
+      a post marked "2w" or "3mo", work out the month and write
+      [as-of: YYYY-MM].
 
     OUR SERVICE CATALOGUE — for context only, not to be repeated verbatim
     in the profile
@@ -275,6 +279,9 @@ research_report_task:
     - Inferences stay labelled [inference: ...]. Do not upgrade an
       inference into a finding. "Explicit need for reputation management"
       is an inference from reviews unless a source states that need.
+    - If an earlier task could not tell whether a claim is about
+      {company_name}, keep that note on the same line. Do not build a
+      signal on it.
     - If signals contradict each other — for example hiring posts and a
       claim of growing without extra hiring — flag the contradiction
       instead of smoothing it over.

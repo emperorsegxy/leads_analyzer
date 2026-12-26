@@ -32,6 +32,7 @@ from leads_analyzer.signal_recency import (
     format_recency_notes,
     looks_like_event_line,
     looks_like_financial_table_line,
+    looks_like_report_metadata,
     parse_as_of_period,
     split_signal_items,
     today_iso,
@@ -2203,6 +2204,18 @@ WRITTEN_DAY_RE = re.compile(
 )
 
 
+# "**26 Dec 2026:** Launched…", which says when it was seen, not when it happened.
+OPENING_DAY_RE = re.compile(
+    rf"(?<=^)(?P<start>\s*(?:[-*]|\d+\.)?\s*)\*{{0,2}}(?P<day>{_DAY})\s*(?::\*{{0,2}}|\*{{0,2}}\s*(?::|—|–|-))\s*",
+    re.IGNORECASE,
+)
+PLAIN_DAY_RE = re.compile(rf"\b(?:as of |on )?(?P<day>{_DAY})\b", re.IGNORECASE)
+PLAIN_WORDS = {
+    "about", "also", "from", "have", "into", "more", "only", "over", "that", "their", "there",
+    "these", "they", "this", "undated", "unverified", "were", "when", "which", "will", "with",
+    "source", "inference", "based", "cited", "confirmed", "company", "january", "february", "march", "april", "june", "july", "august", "september", "october",
+    "november", "december",
+}
 VIEWED_TAG_RE = re.compile(
     rf"\[(?:date|dated|as[- ]of):?\s*(?P<day>{_DAY})(?P<rest>;[^\]]*)?\]", re.IGNORECASE
 )
@@ -2256,14 +2269,71 @@ def drop_viewing_dates(text: str, today: date, pages: PagesRead | None = None) -
     """
     fixed = []
     for line in (text or "").splitlines():
-        kept, last = [], 0
-        for tag in VIEWED_TAG_RE.finditer(line):
-            found = parse_as_of_period(tag["day"])
-            if found != (today, today) or (pages and pages.show_day(today, extract_urls(line))):
-                continue
-            kept += [line[last : tag.start()], f"[undated: not confirmed recent{tag['rest'] or ''}]"]
-            last = tag.end()
-        fixed.append("".join([*kept, line[last:]]))
+        if looks_like_report_metadata(line) or HEADING_RE.match(line.strip()):
+            fixed.append(line)
+            continue
+        if today not in map(_day, re.findall(_DAY, line, re.IGNORECASE)):
+            fixed.append(line)
+            continue
+        if pages and pages.show_day(today, extract_urls(line)):
+            fixed.append(line)
+            continue
+
+        def viewed(found: re.Match[str]) -> str:
+            return found["start"] if _day(found["day"]) == today else found.group(0)
+
+        def tagged(found: re.Match[str]) -> str:
+            if _day(found["day"]) != today:
+                return found.group(0)
+            source = (found["rest"] or "").lstrip("; ")
+            return f"[{source}]" if source else ""
+
+        def plain(found: re.Match[str]) -> str:
+            return "when checked" if _day(found["day"]) == today else found.group(0)
+
+        bare = VIEWED_TAG_RE.sub(tagged, line)
+        bare = PLAIN_DAY_RE.sub(plain, OPENING_DAY_RE.sub(viewed, bare))
+        bare = re.sub(r"(?<=\S) {2,}", " ", bare).rstrip()
+        # Another date on the line, such as the month of the post, is the one that counts.
+        if not parse_as_of_period(bare) and "[undated" not in bare.lower():
+            bare += " [undated: not confirmed recent]"
+        fixed.append(bare)
+    return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
+
+
+UNCONFIRMED_COMPANY = "[may be about another company]"
+UNCONFIRMED_RE = re.compile(
+    r"attribution\W+(?:is|remains)?\s*(?:still\s+)?(?:unconfirmed|not confirmed)"
+    r"|(?:could not|couldn['’]t|cannot|can['’]t|unable to|not able to)\s+(?:be\s+)?"
+    r"(?:verif|confirm|tell|establish|attribut)\w*[^.;]{0,160}?"
+    r"\b(?:entity|compan(?:y|ies)|firm|concerns|refers to|is about|same[- ]named)\b",
+    re.IGNORECASE,
+)
+
+
+def keep_unconfirmed_notes(text: str, corpus: str, company_name: str = "") -> str:
+    """
+    A researcher may say they couldn't tell whether something is about this company.
+    The compiler tends to keep the claim and lose that note, so it's put back here.
+    """
+    company = set(_normalize_text(company_name).split())
+
+    def subject(line: str) -> set[str]:
+        plain = URL_RE.sub(" ", re.sub(r"\[(?:source|date|as[- ]of)[^\]]*\]", " ", line, flags=re.IGNORECASE))
+        return {
+            word
+            for word in _normalize_text(plain).split()
+            if len(word) > 3 and word not in company and word not in PLAIN_WORDS
+        }
+
+    doubted = [subject(line) for line in (corpus or "").splitlines() if UNCONFIRMED_RE.search(line)]
+    if not doubted:
+        return text
+    fixed = []
+    for line in (text or "").splitlines():
+        words = subject(line) if _looks_like_claim(line) and UNCONFIRMED_COMPANY not in line else set()
+        same = max((len(words & doubt) for doubt in doubted), default=0)
+        fixed.append(_append_tag(line, UNCONFIRMED_COMPANY) if same >= 4 and same * 2 >= len(words) else line)
     return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
 
 
@@ -2460,6 +2530,13 @@ def review_research(
     cleaned = normalize_report_markup(_strip_quality_block(report))
     cleaned = drop_viewing_dates(cleaned, as_of, pages)
     recent_signals = drop_viewing_dates(recent_signals, as_of, pages)
+    cleaned = keep_unconfirmed_notes(cleaned, research_corpus, company_name)
+    # Later stages read the signals as they are, so a doubtful one only stays in the report.
+    recent_signals = "\n".join(
+        line
+        for line in keep_unconfirmed_notes(recent_signals, research_corpus, company_name).splitlines()
+        if UNCONFIRMED_COMPANY not in line
+    )
     cleaned = preserve_leadership_section(cleaned, research_corpus, company_name)
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)
