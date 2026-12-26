@@ -249,6 +249,8 @@ class ResearchQualityResult:
     sources: list[str] = field(default_factory=list)
     identity_rejections: list[str] = field(default_factory=list)
     recency_notes: str = ""
+    # News that may be about another company with the same name.
+    doubtful: list[str] = field(default_factory=list)
     today: str = ""
 
 
@@ -907,6 +909,19 @@ NON_PERSON_TOKENS = {
     "september", "october", "november", "december", "service", "relevant",
     "signals", "research", "quality", "checks", "overview", "presence",
 }
+# A job advert can put two of these side by side, which looks like a name and a title.
+JOB_WORDS = {
+    "account", "accountant", "accounts", "admin", "administrative", "administrator", "advisor", "analyst",
+    "architect", "assistant", "associate", "auditor", "business", "chief", "civil", "commercial",
+    "communications", "consultant", "content", "coordinator", "corporate", "creative", "customer", "designer",
+    "developer", "development", "digital", "director", "editor", "engineer", "engineering", "estimator",
+    "executive", "experience", "facility", "finance", "financial", "general", "graphic", "head", "human",
+    "intern", "investment", "junior", "lead", "legal", "logistics", "manager", "marketer", "marketing", "media",
+    "officer", "operations", "personal", "procurement", "producer", "product", "project", "quantity",
+    "real", "receptionist", "recruiter", "recruitment", "relationship", "representative", "resources", "sales",
+    "secretary", "senior", "site", "social", "software", "specialist", "storekeeper", "strategy", "supervisor",
+    "support", "surveyor", "team", "technician", "technology", "trainee", "vice", "video", "videographer",
+}
 LOCATION_CONTEXT_RE = re.compile(
     r"\b(?:based in|headquartered in|located in|offices? in|"
     r"headquarters(?:\s+location)?|hq(?:\s+location)?|geographic presence|"
@@ -1039,7 +1054,14 @@ def _looks_like_person_name(name: str, company_name: str = "") -> bool:
         return False
     if NON_ROLE_TITLE_RE.search(name or ""):
         return False
-    return True
+    # One is fine, because people can be called Head or Sales.
+    return sum(token in JOB_WORDS for token in tokens) < 2
+
+
+def _names_only_jobs(item: str) -> bool:
+    """Whether a Leadership bullet has a job title and nobody's name."""
+    words = _normalize_text(re.sub(r"\[[^\]]*\]", " ", item)).split()
+    return any(word in JOB_WORDS for word in words) and all(word in JOB_WORDS | {"and", "of"} for word in words)
 
 
 def _mask_title_phrases(line: str) -> str:
@@ -1777,7 +1799,8 @@ def collapse_leadership_duplicates(report: str) -> str:
                 item,
             )
             if not match:
-                passthrough.append(item)
+                if not _names_only_jobs(item):
+                    passthrough.append(item)
                 continue
             person = match.group(2).strip()
             title = match.group(3).strip()
@@ -2040,6 +2063,9 @@ def _quality_block(result: ResearchQualityResult) -> str:
                 or ["- none"]
             ),
             "",
+            "### May Be Another Company",
+            *(result.doubtful or ["- none"]),
+            "",
             "### Lead vs Research Conflicts",
             *conflict_lines,
             "",
@@ -2196,7 +2222,7 @@ def filter_recent_signals_for_company(
 
 
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
-_DAY = rf"(?:\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}\s+{_MONTH}\.?,?\s+\d{{4}}|{_MONTH}\.?\s+\d{{1,2}},?\s+\d{{4}})"
+_DAY = rf"(?:\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH}\.?,?\s+\d{{4}}|{_MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}})"
 SOURCE_DAY_RE = re.compile(rf"(https?://[^\s,;)\]]+)[,;]?\s*\(?({_DAY})", re.IGNORECASE)
 WRITTEN_DAY_RE = re.compile(
     rf"(?:,?\s*(?:as\s+)?(?:reported|published|stated|announced|posted|dated)?\s*(?:on\s+)?)({_DAY})",
@@ -2222,7 +2248,7 @@ VIEWED_TAG_RE = re.compile(
 
 
 def _day(text: str) -> date | None:
-    text = re.sub(r"[.,]", "", text).strip()
+    text = re.sub(r"[.,]|(?<=\d)(?:st|nd|rd|th)\b", "", text, flags=re.IGNORECASE).strip()
     text = re.sub(r"[A-Za-z]+", lambda word: word[0][:3].title(), text)
     for style in ("%Y-%m-%d", "%d %b %Y", "%b %d %Y"):
         try:
@@ -2334,6 +2360,90 @@ def keep_unconfirmed_notes(text: str, corpus: str, company_name: str = "") -> st
         words = subject(line) if _looks_like_claim(line) and UNCONFIRMED_COMPANY not in line else set()
         same = max((len(words & doubt) for doubt in doubted), default=0)
         fixed.append(_append_tag(line, UNCONFIRMED_COMPANY) if same >= 4 and same * 2 >= len(words) else line)
+    return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
+
+
+def _without_repeats(lines: list[str]) -> list[str]:
+    """The report and the signals often carry the same news, so the first of each link is kept."""
+    kept: dict[str, str] = {}
+    for line in lines:
+        text = re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", line).strip()
+        key = "|".join(map(_page, extract_urls(text))) or _normalize_text(text)
+        kept.setdefault(key, f"- {text}")
+    return list(kept.values())
+
+
+def mark_same_named_company(
+    text: str, lead: Any, pages: PagesRead | None, report: str = "", every_line: bool = False
+) -> str:
+    """
+    News from another site only counts when something ties it to this company. Two companies
+    can share a name, and an agent can't tell them apart by the name alone.
+    """
+    if lead is None or not pages:
+        return text
+    fixed = []
+    in_signals = every_line
+    for line in (text or "").splitlines():
+        if HEADING_RE.match(line):
+            title = HEADING_RE.sub("", line).lower()
+            in_signals = every_line or "signal" in title
+        news = in_signals or (looks_like_event_line(line) and parse_as_of_period(line))
+        links = extract_urls(line)
+        if (
+            news
+            and links
+            and _looks_like_claim(line)
+            and UNCONFIRMED_COMPANY not in line
+            and not pages.fit_lead(re.sub(r"\[[^\]]*\]", " ", line), links, lead, report)
+        ):
+            line = _append_tag(line, UNCONFIRMED_COMPANY)
+        fixed.append(line)
+    return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
+
+
+ARTICLE_DATE = "[article date: the day it was written about, not the day it launched]"
+SAYS_LAUNCHED_RE = re.compile(
+    r"\b(?:re)?launch(?:es|ed|ing)?\b|\bunveil\w*|\bintroduc(?:es|ed|tion)\b|\bdebut\w*|\bopening of\b|\bwent live\b",
+    re.IGNORECASE,
+)
+
+
+def launch_subject(line: str) -> set[str]:
+    """The words that say what was launched, such as "reserve" in "Launch of Reserve X"."""
+    plain = PLAIN_DAY_RE.sub(" ", URL_RE.sub(" ", re.sub(r"\[[^\]]*\]", " ", line)))
+    plain = SAYS_LAUNCHED_RE.sub(" ", plain)
+    names = {
+        word
+        for word in _normalize_text(" ".join(re.findall(r"\b[A-Z][\w'’-]+", plain))).split()
+        if len(word) > 3 and word not in PLAIN_WORDS
+    }
+    return names or {word for word in _normalize_text(plain).split() if len(word) > 4 and word not in PLAIN_WORDS}
+
+
+def mark_article_dates(text: str, pages: PagesRead | None, company_name: str = "") -> str:
+    """
+    A blog post about something isn't its launch. When no page says it launched on that date,
+    the line says the date is the article's, so nobody writes "launched 18 days ago".
+    """
+    if not pages:
+        return text
+    company = set(_normalize_text(company_name).split())
+    fixed = []
+    for line in (text or "").splitlines():
+        body = re.sub(r"\[[^\]]*\]", " ", line)
+        span = parse_as_of_period(line)
+        if (
+            span
+            and (span[1] - span[0]).days <= 31
+            and SAYS_LAUNCHED_RE.search(body)
+            and _looks_like_claim(line)
+            and "[article date" not in line
+            and not line_is_not_this_company(line)
+            and not pages.show_launch(launch_subject(line) - company, *span)
+        ):
+            line = _append_tag(line, ARTICLE_DATE)
+        fixed.append(line)
     return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
 
 
@@ -2531,12 +2641,13 @@ def review_research(
     cleaned = drop_viewing_dates(cleaned, as_of, pages)
     recent_signals = drop_viewing_dates(recent_signals, as_of, pages)
     cleaned = keep_unconfirmed_notes(cleaned, research_corpus, company_name)
+    cleaned = mark_same_named_company(cleaned, lead, pages, cleaned)
+    recent_signals = keep_unconfirmed_notes(recent_signals, research_corpus, company_name)
+    recent_signals = mark_same_named_company(recent_signals, lead, pages, cleaned, every_line=True)
     # Later stages read the signals as they are, so a doubtful one only stays in the report.
-    recent_signals = "\n".join(
-        line
-        for line in keep_unconfirmed_notes(recent_signals, research_corpus, company_name).splitlines()
-        if UNCONFIRMED_COMPANY not in line
-    )
+    doubtful = [line for line in recent_signals.splitlines() if UNCONFIRMED_COMPANY in line]
+    recent_signals = "\n".join(line for line in recent_signals.splitlines() if UNCONFIRMED_COMPANY not in line)
+    doubtful = [line for line in cleaned.splitlines() if UNCONFIRMED_COMPANY in line] + doubtful
     cleaned = preserve_leadership_section(cleaned, research_corpus, company_name)
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)
@@ -2563,6 +2674,8 @@ def review_research(
         recent_signals, labelled, as_of, lead, research_corpus
     )
     annotated_signals = restore_month_heading_dates(annotated_signals, as_of)
+    labelled = mark_article_dates(labelled, pages, company_name)
+    annotated_signals = mark_article_dates(annotated_signals, pages, company_name)
     conflicts: list[FactConflict] = []
     if lead is not None:  # The compile step checks its own report first, before there's a lead to compare.
         conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
@@ -2585,6 +2698,7 @@ def review_research(
         sources=sources,
         identity_rejections=identity_rejections,
         recency_notes=recency_notes,
+        doubtful=_without_repeats(doubtful),
         today=as_of.isoformat(),
     )
     result.report = labelled.rstrip() + "\n" + _quality_block(result)

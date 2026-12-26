@@ -67,6 +67,37 @@ LEGAL_NEAR_RE = re.compile(
     re.IGNORECASE,
 )
 
+# The country a web address belongs to. Endings such as .co or .io are used everywhere, so they're left out.
+COUNTRY_ENDINGS = {
+    "ae": "united arab emirates", "au": "australia", "bj": "benin", "br": "brazil", "bw": "botswana",
+    "ca": "canada", "ch": "switzerland", "ci": "ivory coast", "cm": "cameroon", "de": "germany",
+    "eg": "egypt", "es": "spain", "et": "ethiopia", "fr": "france", "gh": "ghana", "ie": "ireland",
+    "in": "india", "it": "italy", "ke": "kenya", "ma": "morocco", "mu": "mauritius", "mw": "malawi",
+    "mz": "mozambique", "na": "namibia", "ng": "nigeria", "nl": "netherlands", "nz": "new zealand",
+    "pt": "portugal", "rw": "rwanda", "sa": "saudi arabia", "se": "sweden", "sg": "singapore",
+    "sl": "sierra leone", "sn": "senegal", "tn": "tunisia", "tz": "tanzania", "ug": "uganda",
+    "uk": "united kingdom", "za": "south africa", "zm": "zambia", "zw": "zimbabwe",
+}
+# A company's own site can name these for its customers abroad, so they don't show whose news it is.
+BIG_PLACES = {
+    "abu dhabi", "cape town", "hong kong", "ivory coast", "las vegas", "long island", "los angeles",
+    "new jersey", "new york", "new zealand", "north america", "san francisco", "saudi arabia",
+    "south africa", "south korea", "united arab emirates", "united kingdom", "united states",
+    "washington dc", "west africa",
+}
+PLACE_WORDS = {"headquarters", "head office", "office", "offices", "head", "global", "remote", "west africa", "africa", "online"}
+OTHER_NAMES = (
+    {"united kingdom", "uk", "england", "britain"},
+    {"united states", "usa", "u s", "american"},
+    {"united arab emirates", "uae"},
+    {"ivory coast", "cote d ivoire"},
+)
+NAMED_THING_RE = re.compile(r"\b[A-Z][\w&'’-]*(?:\s+[A-Z][\w&'’-]*)+")
+HOME_LINE_RE = re.compile(
+    r"headquarters|\bhq\b|head office|based in|geograph|\boffices?\b|locations?\b", re.IGNORECASE
+)
+CUSTOMER_LINE_RE = re.compile(r"diaspora|buyer|customer|client|investor|serv(?:es|ing)|target|export", re.IGNORECASE)
+
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+", re.IGNORECASE)
 TICKER_URL_RE = re.compile(
     r"(?:/ticker/|/quote/|/symbol/|finance\.yahoo\.|/investing/stock/|"
@@ -90,7 +121,7 @@ SECTOR_GAP_RE = re.compile(
     re.IGNORECASE,
 )
 SECTOR_NEWS_RE = re.compile(
-    r"\b(?:broader|wider|general|overall)\b.{0,40}"
+    r"\b(?:broader|wider|general(?!\s+manager)|overall)\b.{0,40}"
     r"\b(?:industry|sector|landscape|market|investment|trend)|"
     r"\b(?:industry|sector)\s+(?:news|trend|landscape|outlook)|"
     r"\bacross (?:the )?(?:industry|sector|africa|the market)\b|"
@@ -184,6 +215,46 @@ def lead_identity(lead: Any = None, report: str = "") -> dict[str, str]:
         "contact_name": (data.get("contact_name") or "").strip(),
         "notes": (data.get("notes") or "").strip(),
     }
+
+
+def site_country(host: str) -> str:
+    """The country in an address, whether at the end (example.com.ng) or the start (ng.example.com)."""
+    parts = host.split(".")
+    if len(parts) < 2:
+        return ""
+    return COUNTRY_ENDINGS.get(parts[-1]) or (COUNTRY_ENDINGS.get(parts[0], "") if len(parts) > 2 else "")
+
+
+def home_places(identity: Mapping[str, str], report: str = "") -> set[str]:
+    """Where the lead's company is: from the lead, its web address, and its own site as the report quotes it."""
+    host = website_host(identity.get("company_website", ""))
+    written = [identity.get("location", "")]
+    in_places = False
+    for line in (report or "").splitlines():
+        if line.startswith("#"):
+            in_places = bool(re.search(r"geograph|location", line, re.IGNORECASE))
+            continue
+        if not (in_places or HOME_LINE_RE.search(line)) or CUSTOMER_LINE_RE.search(line):
+            continue
+        if host and any(website_host(url) == host for url in URL_RE.findall(line)):
+            body = re.sub(r"\[[^\]]*\]", "", line)
+            written += re.findall(r"[A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+)*", body.rpartition(":")[2])
+    places = {
+        _normalize(part)
+        for text in written
+        for part in re.split(r"[,/;&()|]|\band\b", text)
+    }
+    places.add(site_country(host))
+    ignored = PLACE_WORDS | {" ".join(company_name_tokens(identity.get("company_name", "")))}
+    places = {
+        place
+        for place in places
+        if (len(place) > 3 or place in {"uk", "usa", "uae"}) and place not in ignored and not LABEL_TOKENS & set(place.split())
+    }
+    for names in OTHER_NAMES:
+        if places & names:
+            places |= names
+    return places
 
 
 def mentions_lead_company(text: str, identity: Mapping[str, str] | None) -> bool:
