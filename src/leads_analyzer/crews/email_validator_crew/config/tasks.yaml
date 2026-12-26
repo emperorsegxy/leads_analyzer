@@ -268,6 +268,9 @@ validation_verdict_task:
     Today is {today}. Take the nine criteria check results and produce
     the final validation verdict for this email (iteration {iteration}
     of 10). Recency is judged against {today} and the signal dates.
+    Copy each check's verdict, score and evidence exactly as the checker
+    gave them. Do not judge a check again. Your job is to write up the
+    result and the rewrite instructions.
 
     LEAD CONTEXT
     - Lead pain: {lead_pain}

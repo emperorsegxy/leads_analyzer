@@ -52,6 +52,8 @@ from leads_analyzer.pipeline_logic import (
     limit_disputed_contact,
     qualification_total,
     research_inputs,
+    task_text,
+    use_checkers_verdicts,
 )
 from leads_analyzer.pages_read import pages
 from leads_analyzer.research_quality import contact_title_check_notes, review_research
@@ -743,6 +745,9 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             validation = validation_result.pydantic
             if validation is None:
                 raise RuntimeError("Email validator crew did not return a structured ValidationResult.")
+            validation = use_checkers_verdicts(
+                validation, task_text(validation_result, "criteria_check_task")
+            )
 
             recency_issues = email_recency_issues(
                 email.body,

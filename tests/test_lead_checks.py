@@ -8,11 +8,21 @@ from crewai_tools import SerperDevTool
 
 from leads_analyzer import page_tool
 from leads_analyzer.crews.qualification_crew.qualification_crew import CriterionScore, LeadScore
+from leads_analyzer.crews.email_validator_crew.email_validator_crew import ValidationResult
+from leads_analyzer.evidence import report_for_downstream
 from leads_analyzer.pages_read import PagesRead, pages
-from leads_analyzer.pipeline_logic import limit_disputed_contact, qualification_total
+from leads_analyzer.pipeline_logic import (
+    checkers_verdicts,
+    email_passes,
+    limit_disputed_contact,
+    qualification_total,
+    use_checkers_verdicts,
+)
 from leads_analyzer.research_quality import (
     LEAD_ONLY_CONTACT,
+    UNCONFIRMED_COMPANY,
     contact_title_check_notes,
+    drop_viewing_dates,
     research_report_citation_guardrail,
     review_research,
     use_source_dates,
@@ -268,3 +278,118 @@ def test_a_disputed_contact_cant_score_as_the_decision_maker(check, points):
     score = LeadScore(**dict.fromkeys(names, mark), total_score=100, threshold=60, qualified=True, reasoning="")
     limited = limit_disputed_contact(score, f"Contact title check: {check}")
     assert (limited.decision_maker_access.score, qualification_total(limited)) == (points, 80 + points)
+
+
+# ── Dates written as plain text ──────────────────────────────────────
+
+TODAY = date(2026, 12, 26)
+
+
+@pytest.mark.parametrize(
+    "written, left",
+    [
+        (f"1. **26 Dec 2026:** Launched a site [source: {SITE}]", f"1. Launched a site [source: {SITE}] [undated: not confirmed recent]"),
+        (f"- December 26, 2026 — Launched a site [source: {SITE}]", f"- Launched a site [source: {SITE}] [undated: not confirmed recent]"),
+        # The month of the post is the date that counts.
+        ("- **2026-12-26:** Launched a site [source: LinkedIn post, Nov 2026]", "- Launched a site [source: LinkedIn post, Nov 2026]"),
+        ("- No funding found as of 26 Dec 2026 [source: Tracxn]", "- No funding found when checked [source: Tracxn] [undated: not confirmed recent]"),
+        (f"- New estate [date: 2026-12-08] [source: {SITE}, 26 Dec 2026]", f"- New estate [date: 2026-12-08] [source: {SITE}, when checked]"),
+    ],
+)
+def test_the_run_day_in_plain_text_isnt_a_date_either(written, left):
+    assert drop_viewing_dates(written, TODAY) == left
+
+
+@pytest.mark.parametrize(
+    "line", ["**Date Compiled:** 26 December 2026", "## Signals, 26 December 2026", "- Opened 25 Dec 2026", ""]
+)
+def test_other_dates_are_left_alone(line):
+    assert drop_viewing_dates(line, TODAY) == line
+
+
+def test_a_plain_date_the_page_shows_is_kept():
+    line = f"- 26 Dec 2026: Deal signed [source: {SITE}/deal]"
+    assert drop_viewing_dates(line, TODAY, read((f"{SITE}/deal", "26 December 2026. Deal signed."))) == line
+
+
+# ── Claims that may be about someone else ────────────────────────────
+
+DOUBT = (
+    "- **Complaint list circulating:** posts name \"Harbour homes\" among firms with refund problems. "
+    "**Attribution is unconfirmed**. I could not verify that a complaint concerns this firm. "
+    "[inference: a reputation risk worth monitoring]"
+)
+CLAIM = "- **Reputation monitoring needed** due to a complaint list circulating online. [inference: based on posts]"
+
+
+def test_a_doubt_about_which_company_it_is_stays_with_the_claim():
+    text = report(CLAIMED, OTHER) + f"\n## Signals\n{CLAIM}\n- Opened a second office [date: 2026-11-02] [source: {SITE}]\n"
+    found = review_research(text, lead=LEAD, recent_signals=CLAIM, today="2026-12-26", research_corpus=DOUBT)
+    [marked] = [x for x in found.report.split("## Research Quality Checks")[0].splitlines() if UNCONFIRMED_COMPANY in x]
+    assert "Reputation monitoring" in marked and "omplaint" not in found.recent_signals
+    later = report_for_downstream(found.report)
+    assert "omplaint" not in later and "second office" in later
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "- Complaint list circulating, reputation monitoring worth it [source: https://news.example]",
+        "- I could not confirm their revenue. Complaint list circulating, reputation monitoring needed",
+        "- I could not confirm the ZoomInfo profile is the same company",
+    ],
+)
+def test_other_doubts_dont_spread(note):
+    found = review_research(report(CLAIMED, OTHER) + f"\n## Signals\n{CLAIM}\n", lead=LEAD, today="2026-12-26", research_corpus=note)
+    assert UNCONFIRMED_COMPANY not in found.report
+
+
+# ── Whose verdict counts ─────────────────────────────────────────────
+
+NAMES = ("grounded", "brief", "on_business", "specific", "urgent", "style", "warm", "genuinely_human", "kind")
+
+
+def judged(**failed):
+    checks = {
+        n: {"verdict": "fail" if n in failed else "pass", "score": 8, "evidence": "e", "feedback": failed.get(n, "")}
+        for n in NAMES
+    }
+    return ValidationResult(
+        iteration=1, verdict="failed" if failed else "passed", **checks, positive_notes=["Clear"],
+        blocking_issues=list(failed.values()), rewrite_direction="Again." if failed else "", residual_issues=[],
+    )  # fmt: skip
+
+
+def checked(layout, **failed):
+    return "\n\n".join(
+        layout.format(name=n.replace("_", " ").upper(), verdict="fail" if n in failed else "pass", score=failed.get(n, 9))
+        for n in NAMES
+    )
+
+
+LAYOUTS = [
+    "{name}\nVerdict: {verdict}\nScore: {score}/10\nEvidence: \"urgent, kind\"",
+    "**{name}** Verdict: **{verdict}** Score: {score}/10\nEvidence: x",
+    "**{name} Verdict: {verdict} Score: {score}/10** Evidence: x",
+    "3. **{name}** — {verdict} ({score}/10)",
+]
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_the_judge_cant_fail_what_the_checker_passed(layout):
+    text = checked(layout)
+    assert checkers_verdicts(text) == dict.fromkeys(NAMES, ("pass", 9))
+    result = use_checkers_verdicts(judged(urgent="Not urgent enough."), text)
+    assert email_passes(result) and (result.verdict, result.blocking_issues) == ("passed", [])
+    assert (result.urgent.verdict, result.urgent.score, result.urgent.feedback) == ("pass", 9, "")
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_the_judge_cant_pass_what_the_checker_failed(layout):
+    result = use_checkers_verdicts(judged(), checked(layout, grounded=3))
+    assert not email_passes(result) and (result.grounded.verdict, result.grounded.score) == ("fail", 3)
+
+
+def test_the_judges_result_stands_when_the_checker_cant_be_read():
+    result = judged(urgent="Not urgent enough.")
+    assert use_checkers_verdicts(result, "All good, nine out of nine.") is result
