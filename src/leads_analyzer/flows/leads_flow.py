@@ -49,9 +49,11 @@ from leads_analyzer.pipeline_logic import (
     format_cost_summary,
     format_pain_lines,
     is_qualified,
+    limit_disputed_contact,
     qualification_total,
     research_inputs,
 )
+from leads_analyzer.pages_read import pages
 from leads_analyzer.research_quality import contact_title_check_notes, review_research
 from leads_analyzer.signal_recency import (
     apply_email_recency_gate,
@@ -315,6 +317,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             return
 
         print(f"\n[1/7] Researching {self.state.company_name}...")
+        pages.clear()
         result = self._run_crew("research", ResearchCrew().crew(), {
             "company_name": self.state.company_name,
             "company_website": self.state.company_website,
@@ -357,6 +360,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             lead=lead,
             today=self.state.today,
             research_corpus=corpus,
+            pages=pages,
         )
         self._use_research(
             {
@@ -410,6 +414,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             score = result.pydantic
             if score is None:
                 raise RuntimeError("Qualification crew did not return a structured LeadScore.")
+            score = limit_disputed_contact(score, self.state.contact_title_check)
 
         total = qualification_total(score)
         qualified = is_qualified(score, self.state.threshold)

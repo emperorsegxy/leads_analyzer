@@ -17,6 +17,8 @@ from crewai_tools import SerperDevTool
 from pydantic import Field
 from requests.exceptions import HTTPError, RequestException
 
+from leads_analyzer.pages_read import pages
+
 logger = logging.getLogger(__name__)
 
 MAX_SERPER_RESULTS = 10
@@ -153,6 +155,8 @@ class GuardedSerperTool(SerperDevTool):
             payload = dict(kwargs)
             payload["search_query"] = query
             payload["search_type"] = search_type
-            return super()._run(**payload)
+            found = super()._run(**payload)
+            pages.add_results(found)
+            return found
         finally:
             self.n_results = previous

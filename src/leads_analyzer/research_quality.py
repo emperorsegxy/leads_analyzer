@@ -23,6 +23,7 @@ from leads_analyzer.company_identity import (
     lead_identity,
     line_is_not_this_company,
 )
+from leads_analyzer.pages_read import PagesRead
 from leads_analyzer.signal_recency import (
     AS_OF_TAG_RE,
     DATE_TAG_RE,
@@ -186,7 +187,7 @@ MODEL_CONFLICT_SECTION_RE = re.compile(
     re.IGNORECASE,
 )
 RENDERED_CONFLICT_RE = re.compile(
-    r"lead input `([^`]+)` vs research `([^`]+)`",
+    r"lead input `([^`]+)` vs research(?: \w+){0,3} `([^`]+)`",
     re.IGNORECASE,
 )
 WEBSITE_LABEL_RE = re.compile(
@@ -1188,6 +1189,34 @@ def extract_person_title_pairs(
 LEAD_ECHO_RE = re.compile(r"lead input|^[\s\-*]*lead\b[^:]{0,20}:", re.IGNORECASE)
 
 
+LEAD_ONLY_CONTACT = "[unverified: given with the lead, not named on any page read]"
+
+
+def mark_unseen_contact(report: str, lead: Any, pages: PagesRead | None) -> str:
+    """
+    The researchers are told who the contact is, and sometimes list them as a finding
+    with the company's homepage as the source. If no page names them, say so instead.
+    """
+    data = _as_mapping(lead)
+    contact, title = data.get("contact_name", "").strip(), data.get("contact_title", "").strip()
+    if not contact or not pages or pages.name_person(contact, data):
+        return report
+    lines = report.splitlines()
+    start = next((n for n, line in enumerate(lines) if LEADERSHIP_HEADING_RE.match(line)), None)
+    if start is None:
+        return report
+    end = next((n for n in range(start + 1, len(lines)) if HEADING_RE.match(lines[n])), len(lines))
+    listed = False
+    for number in range(start + 1, end):
+        if _normalize_text(contact) in _normalize_text(lines[number]):
+            bare = UNVERIFIED_TAG_RE.sub("", SOURCE_TAG_RE.sub("", lines[number])).rstrip()
+            lines[number] = f"{bare} {LEAD_ONLY_CONTACT}"
+            listed = True
+    if not listed:
+        lines.insert(start + 1, f"- {', '.join(filter(None, (contact, title)))} {LEAD_ONLY_CONTACT}")
+    return "\n".join(lines) + "\n"
+
+
 def detect_contact_role_conflicts(
     lead: Any,
     report: str,
@@ -1535,6 +1564,14 @@ def _is_real_conflict(field: str, conflict: FactConflict, lead: Mapping[str, str
     return _normalize_text(conflict.lead_value) != _normalize_text(conflict.research_value)
 
 
+def _lead_side(field: str, lead: Mapping[str, str] | None) -> str:
+    """What the lead said, for a conflict the compiler wrote without showing both sides."""
+    lead = lead or {}
+    if field == "contact_role":
+        return ", ".join(filter(None, (lead.get("contact_name"), lead.get("contact_title"))))
+    return lead.get("company_website" if field == "website" else field, "").strip()
+
+
 def merge_model_conflicts(
     conflicts: list[FactConflict],
     report: str,
@@ -1550,7 +1587,7 @@ def merge_model_conflicts(
         ("location", r"location|headquarters|\bhq\b"),
         ("website", r"website|domain"),
         ("industry", r"industry"),
-        ("contact_role", r"contact title|contact role|managing director|ceo"),
+        ("contact_role", r"contact title|contact role|leadership|managing director|ceo"),
     )
     for line in extract_model_conflict_lines(report):
         field = "model_conflict"
@@ -1577,9 +1614,11 @@ def merge_model_conflicts(
         conflict = FactConflict(
             field=field,
             label=label if field != "founding_year" else "Year founded",
-            lead_value=lead_value or "see model conflict",
+            lead_value=lead_value or _lead_side(field, given),
             research_value=research_value,
         )
+        if not conflict.lead_value:
+            continue
         if not _is_real_conflict(field, conflict, given):
             continue
         merged.append(conflict)
@@ -1732,7 +1771,8 @@ def collapse_leadership_duplicates(report: str) -> str:
         passthrough: list[str] = []
         for item in pending:
             match = re.match(
-                r"^(\s*[-*]\s+)([^,]+),\s+(.+?)(\s+\[source:[^\]]+\])?\s*$",
+                # Stops at a bracket, so a comma inside a source isn't read as "name, title".
+                r"^(\s*[-*]\s+)([^,\[]+),\s+(.+?)(\s+\[source:[^\]]+\])?\s*$",
                 item,
             )
             if not match:
@@ -1883,6 +1923,11 @@ def contact_title_check_notes(lead: Any, report: str, recent_signals: str = "") 
     conflicts = detect_contact_role_conflicts(lead, report, recent_signals)
     data = _as_mapping(lead)
     contact = f"{data.get('contact_name', '')}, {data.get('contact_title', '')}".strip(", ")
+    if not conflicts and LEAD_ONLY_CONTACT in (report or ""):
+        return (
+            f"Contact title check: no page the researchers read names `{contact}` at this company. "
+            "Treat the name and title as given by the lead, not as confirmed."
+        )
     if not conflicts:
         return (
             f"Contact title check: lead input `{contact}` was not contradicted "
@@ -2158,6 +2203,11 @@ WRITTEN_DAY_RE = re.compile(
 )
 
 
+VIEWED_TAG_RE = re.compile(
+    rf"\[(?:date|dated|as[- ]of):?\s*(?P<day>{_DAY})(?P<rest>;[^\]]*)?\]", re.IGNORECASE
+)
+
+
 def _day(text: str) -> date | None:
     text = re.sub(r"[.,]", "", text).strip()
     text = re.sub(r"[A-Za-z]+", lambda word: word[0][:3].title(), text)
@@ -2197,6 +2247,24 @@ def use_source_dates(signals: str, research: str) -> str:
             line = f"{text.rstrip()} [date: {max(known).isoformat()}]{line[tag.end() :]}"
         fixed.append(line)
     return "\n".join(fixed)
+
+
+def drop_viewing_dates(text: str, today: date, pages: PagesRead | None = None) -> str:
+    """
+    A page with no date of its own can end up dated the day it was read, which makes
+    it look like today's news. The day only counts if the page itself shows it.
+    """
+    fixed = []
+    for line in (text or "").splitlines():
+        kept, last = [], 0
+        for tag in VIEWED_TAG_RE.finditer(line):
+            found = parse_as_of_period(tag["day"])
+            if found != (today, today) or (pages and pages.show_day(today, extract_urls(line))):
+                continue
+            kept += [line[last : tag.start()], f"[undated: not confirmed recent{tag['rest'] or ''}]"]
+            last = tag.end()
+        fixed.append("".join([*kept, line[last:]]))
+    return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
 
 
 def annotate_recent_signals(
@@ -2377,14 +2445,21 @@ def review_research(
     recent_signals: str = "",
     today: str | date | None = None,
     research_corpus: str = "",
+    pages: PagesRead | None = None,
 ) -> ResearchQualityResult:
-    """Annotate a research report so later stages can see source quality."""
+    """
+    Annotate a research report so later stages can see source quality.
+
+    Pass `pages` to check the contact and same-day dates against what was really read.
+    """
     as_of = _as_of_date(today)
     previous_rejections = _identity_rejections_from_quality_block(report)
     company_name = ""
     if lead is not None:
         company_name = _as_mapping(lead).get("company_name", "")
     cleaned = normalize_report_markup(_strip_quality_block(report))
+    cleaned = drop_viewing_dates(cleaned, as_of, pages)
+    recent_signals = drop_viewing_dates(recent_signals, as_of, pages)
     cleaned = preserve_leadership_section(cleaned, research_corpus, company_name)
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)
@@ -2393,6 +2468,7 @@ def review_research(
     labelled, inferences = label_inferences(marked)
     labelled, identity_rejections = mark_off_company_claims(labelled, lead)
     labelled = strip_false_unverified_labels(labelled)
+    labelled = mark_unseen_contact(labelled, lead, pages) if lead is not None else labelled
     labelled = restore_month_heading_dates(labelled, as_of)
     labelled = annotate_service_relevant_signals(labelled, as_of)
     labelled = annotate_dated_event_lines(labelled, as_of)
@@ -2410,10 +2486,12 @@ def review_research(
         recent_signals, labelled, as_of, lead, research_corpus
     )
     annotated_signals = restore_month_heading_dates(annotated_signals, as_of)
-    conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
-    conflicts = merge_model_conflicts(conflicts, labelled, lead)
-    labelled = rewrite_disputed_founding_year_header(labelled, conflicts)
-    labelled = inject_conflict_section(labelled, conflicts)
+    conflicts: list[FactConflict] = []
+    if lead is not None:  # The compile step checks its own report first, before there's a lead to compare.
+        conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
+        conflicts = merge_model_conflicts(conflicts, labelled, lead)
+        labelled = rewrite_disputed_founding_year_header(labelled, conflicts)
+        labelled = inject_conflict_section(labelled, conflicts)
     contradictions = detect_contradictions(labelled, annotated_signals)
     recency_notes = format_recency_notes(
         annotated_signals, as_of, labelled, lead=lead
