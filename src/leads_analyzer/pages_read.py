@@ -8,7 +8,7 @@ lets the code check both.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import date
 from typing import Any
 
@@ -54,6 +54,9 @@ class PagesRead:
                 if isinstance(item, Mapping):
                     text = " ".join(str(item.get(key) or "") for key in ("title", "snippet", "date"))
                     self.add(str(item.get("link") or ""), text)
+
+    def __iter__(self) -> Iterator[tuple[str, str]]:
+        return iter(self._pages)
 
     def name_person(self, person: str, lead: Any) -> bool:
         """Whether any page names this person and is about, or belongs to, the lead's company."""

@@ -11,6 +11,11 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from leads_analyzer.crews.pain_points_crew.pain_points_crew import (
+    BuyerPainProfile,
+    PainPoint,
+    StrategicPainPoint,
+)
 from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import (
     DeferredPain,
     PainPriorityMap,
@@ -28,6 +33,9 @@ from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
 # pain there is no urgency, however good the service.
 BUYER_WEIGHT, OPPORTUNITY_WEIGHT = 0.55, 0.45
 MIN_URGENCY = 7
+MIN_FIT = 5
+# The matching agents are told to cut anything below this, but they don't always do it.
+MIN_MATCH = 4
 
 PRODUCT_NAME = re.compile(r"^product_name:\s*(.+?)\s*$", re.MULTILINE)
 
@@ -59,14 +67,16 @@ def _rate(pain: ScoredPain, catalogue: str) -> RatedPain:
         priority_score=round(impact * BUYER_WEIGHT + opportunity * OPPORTUNITY_WEIGHT, 2),
         matching_services=_services(pain.matching_services, catalogue),
         urgency=pain.urgency,
+        service_fit=pain.service_fit,
     )
 
 
 def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
     """
-    The pain to lead with is the highest priority one that we have a service for, that is
-    urgent, and that would make the contact stop. If no pain meets all three, the last
-    rules are dropped first.
+    The pain to lead with is the highest priority one that we have a service for, that the
+    service really treats, that is urgent, and that would make the contact stop. If no pain
+    meets all four, the last rules are dropped first. Fit comes before urgency, because an
+    urgent pain we can't fix makes an email that offers the wrong thing.
     """
     if not scores.pains:
         raise ValueError("No pains were scored.")
@@ -78,6 +88,11 @@ def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
         checks = [
             (bool(rating.matching_services), "No service in the catalogue treats it."),
             (
+                pain.service_fit >= MIN_FIT,
+                f"Our best service for it scored {pain.service_fit} out of 10 for fit, "
+                f"and a lead pain needs at least {MIN_FIT}.",
+            ),
+            (
                 pain.urgency >= MIN_URGENCY,
                 f"Its urgency is {pain.urgency}, and a lead pain needs at least {MIN_URGENCY}.",
             ),
@@ -85,7 +100,7 @@ def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
         ]
         return [why for passed, why in checks[:rules] if not passed]
 
-    for rules in (3, 2, 1, 0):
+    for rules in (4, 3, 2, 1, 0):
         at = next((i for i, pair in enumerate(rated) if not problems(pair, rules)), None)
         if at is not None:
             break
@@ -107,6 +122,40 @@ def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
         ],
         strategic_note=scores.strategic_note,
     )
+
+
+def merge_repeated_pains(profile: BuyerPainProfile) -> None:
+    """
+    Two agents look for pains, and they often find the same one and word it differently. The
+    first is kept, because the operational agent names the thing that breaks.
+
+    In six real runs, repeats shared at least 60% of their words and different pains at most 40%.
+    """
+    kept: list[PainPoint | StrategicPainPoint] = []
+    for pain in [*profile.operational_pain_points, *profile.strategic_pain_points]:
+        words = _words(pain.description)
+        for other in kept:
+            theirs = _words(other.description)
+            shared = len(words & theirs)
+            if shared >= 5 and shared >= min(len(words), len(theirs)) / 2:
+                _merge(other, pain)
+                break
+        else:
+            kept.append(pain)
+    profile.operational_pain_points = [p for p in kept if isinstance(p, PainPoint)]
+    profile.strategic_pain_points = [p for p in kept if isinstance(p, StrategicPainPoint)]
+
+
+def _merge(kept: PainPoint | StrategicPainPoint, repeat: PainPoint | StrategicPainPoint) -> None:
+    levels = ["low", "medium", "high"]
+    kept.urgency = max(
+        kept.urgency, repeat.urgency, key=lambda u: levels.index(u.lower()) if u.lower() in levels else -1
+    )
+    seen = [p.evidence_type.strip().lower() == "observed" for p in (kept, repeat)]
+    if seen == [False, True]:
+        # What was seen is what the description must say, so the evidence and wording move together.
+        kept.description = repeat.description
+        kept.evidence_type, kept.source_signal = repeat.evidence_type, repeat.source_signal
 
 
 def _words(text: str) -> set[str]:
@@ -162,6 +211,18 @@ def _promote(advice: ServiceRecommendation, service: ServiceMatch, reason: str) 
     ]
 
 
+def _is_match(service: ServiceMatch) -> bool:
+    return min(service.fit_score, service.impact_score) >= MIN_MATCH
+
+
+def _drop_contradictions(advice: ServiceRecommendation) -> None:
+    """A service can't be both on the shortlist and one to avoid. Its scores put it on the shortlist."""
+    offered = {_key(s.service_name) for s in [advice.headline_service, *advice.shortlist]}
+    advice.services_to_avoid = [
+        item for item in advice.services_to_avoid if not any(name in _key(item) for name in offered)
+    ]
+
+
 def align(ranking: PainPriorityMap, advice: ServiceRecommendation) -> bool:
     """
     Makes sure the service leading the email treats the pain leading it, and says whether
@@ -169,17 +230,32 @@ def align(ranking: PainPriorityMap, advice: ServiceRecommendation) -> bool:
     about neither.
 
     The service gives way first, because the pain was picked by rule. Only when nothing on
-    the shortlist treats that pain does the pain give way.
+    the shortlist treats that pain does the pain give way. A service that scored too low to
+    be recommended gives way too, as long as a better one was shortlisted.
     """
     lead, headline = ranking.lead_pain, advice.headline_service
     treats = set(map(_key, lead.matching_services))
-    if _key(headline.service_name) in treats:
+    good = [s for s in advice.shortlist if _is_match(s)]
+    weak = bool(good) and not _is_match(headline)
+    if good:
+        advice.shortlist = [s for s in advice.shortlist if _is_match(s) or s == headline]
+    _drop_contradictions(advice)
+    if _key(headline.service_name) in treats and not weak:
         return False
-    fitting = [s for s in advice.shortlist if _key(s.service_name) in treats]
-    if fitting:
-        best = max(fitting, key=lambda s: s.fit_score + s.impact_score)
-        _promote(advice, best, f"{headline.service_name} was suggested, but it treats a different pain.")
-        return False
+    fitting = [s for s in good or advice.shortlist if _key(s.service_name) in treats]
+    if fitting or weak:
+        best = max(fitting or good, key=lambda s: s.fit_score + s.impact_score)
+        reason = (
+            f"it scored only {headline.fit_score} for fit and {headline.impact_score} for impact."
+            if weak
+            else "it treats a different pain."
+        )
+        _promote(advice, best, f"{headline.service_name} was suggested, but {reason}")
+        if weak:
+            advice.shortlist = [s for s in advice.shortlist if _is_match(s)]
+        if fitting:
+            return False
+        headline = best
 
     pains = ranking.ranked_pain_points
     treated = [p for p in pains if _key(headline.service_name) in map(_key, p.matching_services)]

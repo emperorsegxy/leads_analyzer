@@ -20,6 +20,7 @@ from typing import Any, Mapping
 from leads_analyzer.company_identity import (
     NOT_THIS_COMPANY_TAG,
     claim_is_about_company,
+    company_name_tokens,
     lead_identity,
     line_is_not_this_company,
 )
@@ -2619,6 +2620,75 @@ def restore_month_heading_dates(text: str, today: str | date | None = None) -> s
     return "\n".join(out).rstrip() + ("\n" if text else "")
 
 
+JOB_PAGE_RE = re.compile(r"\b(?:jobs?|vacanc\w+|careers?|hiring|recruit\w*|apply)\b", re.IGNORECASE)
+_ROLE = r"[A-Z][\w./'-]*(?:(?:\s+|\s*[,&/]\s*)(?:and|of|to|&|[A-Z][\w./'-]*)){0,6}"
+MAX_ADVERTS = 8
+
+
+def job_adverts(pages: PagesRead | None, lead: Any, report: str = "") -> list[tuple[str, str, str]]:
+    """The roles this company advertised in the pages that were read: the role, its date if shown, and the link."""
+    name = r"\W+".join(map(re.escape, company_name_tokens(lead_identity(lead)["company_name"])))
+    if not pages or not name:
+        return []
+    company = rf"(?i:{name})(?:\s+(?i:limited|ltd|plc|inc|llc))?\b\.?"
+    advert = re.compile(rf"(?P<role>{_ROLE})\s+at\s+{company}|{company}\s+(?i:hiring|recruits?)\s+(?P<sought>{_ROLE})")
+    found: dict[str, tuple[str, str, str]] = {}
+    for address, text in pages:
+        # A person's profile also says "Sales Manager at", but it isn't an advert.
+        if "/in/" in address:
+            continue
+        for match in advert.finditer(text):
+            near = text[max(0, match.start() - 100) : match.end() + 200]
+            role = re.sub(
+                r"^(?:(?:apply|hiring|home|new|subscribe|urgent|vacancy)\s+)+|(?:\s+(?:in|job|jobs|at))+$",
+                "",
+                match["role"] or match["sought"],
+                flags=re.IGNORECASE,
+            )
+            words = _normalize_text(role).split()
+            if (
+                not JOB_PAGE_RE.search(f"{address} {near}")
+                or not set(words) & JOB_WORDS
+                or set(words) & {"job", "jobs", "vacancies", "recruitment", "careers"}
+                or not pages.fit_lead(role, [address], lead, report)
+            ):
+                continue
+            after = text[match.end() : match.end() + 160]
+            span = parse_as_of_period(after)
+            day = ""
+            # A year alone is usually from something else on the page.
+            if span and (span[1] - span[0]).days <= 31:
+                day = f"{span[0]:%Y-%m-%d}" if span[0] == span[1] else f"{span[0]:%Y-%m}"
+            key = " ".join(words)
+            if key not in found or day > found[key][1]:
+                found[key] = (role, day, address)
+    newest = sorted(found.values(), key=lambda item: item[1], reverse=True)
+    return newest[:MAX_ADVERTS]
+
+
+def add_job_adverts(report: str, pages: PagesRead | None, lead: Any) -> str:
+    """Puts adverts the agents read but left out into the report's Hiring section."""
+    adverts = job_adverts(pages, lead, report)
+    if not adverts:
+        return report
+    lines = report.splitlines()
+    at = next((i for i, line in enumerate(lines) if HEADING_RE.match(line) and "hiring" in line.lower()), None)
+    if at is None:
+        lines += ["", "## Hiring"]
+        at = len(lines) - 1
+    end = next((i for i in range(at + 1, len(lines)) if HEADING_RE.match(lines[i])), len(lines))
+    section = lines[at + 1 : end]
+    listed = _normalize_text(" ".join(section))
+    new = [
+        f"- {role} (" + (f"job advert) [date: {day}]" if day else "job advert, date not shown)") + f" [source: {link}]"
+        for role, day, link in adverts
+        if _normalize_text(role) not in listed
+    ]
+    if new:
+        section = [line for line in section if not re.search(r"\bnone found\b|\bnot found\b", line, re.IGNORECASE)]
+    return "\n".join([*lines[: at + 1], *section, *new, *lines[end:]])
+
+
 def review_research(
     report: str,
     lead: Any = None,
@@ -2649,6 +2719,8 @@ def review_research(
     recent_signals = "\n".join(line for line in recent_signals.splitlines() if UNCONFIRMED_COMPANY not in line)
     doubtful = [line for line in cleaned.splitlines() if UNCONFIRMED_COMPANY in line] + doubtful
     cleaned = preserve_leadership_section(cleaned, research_corpus, company_name)
+    if lead is not None:
+        cleaned = add_job_adverts(cleaned, pages, lead)
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)
     cleaned = strip_false_unverified_labels(cleaned)

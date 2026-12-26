@@ -29,7 +29,7 @@ from leads_analyzer.evidence import (
     sender_matches_company_person,
     text_reuses_excluded_claim,
 )
-from leads_analyzer.lead_pain import align, rank_pains
+from leads_analyzer.lead_pain import align, merge_repeated_pains, rank_pains
 from leads_analyzer.paths import (
     archive_run_outputs,
     build_run_meta,
@@ -468,6 +468,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 },
                 title_check=self.state.contact_title_check,
             )
+            merge_repeated_pains(profile)
 
         self.pain_names = [
             pain.description

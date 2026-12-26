@@ -55,7 +55,7 @@ ISO_DATE_RANGE_RE = re.compile(
 MONTH_YEAR_RE = re.compile(
     r"\b(January|February|March|April|May|June|July|August|September|"
     r"October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|"
-    r"Oct|Nov|Dec)\.?\s+((?:19|20)\d{2})\b",
+    r"Oct|Nov|Dec)\.?,?\s+((?:19|20)\d{2})\b",
     re.IGNORECASE,
 )
 DAY_MONTH_YEAR_RE = re.compile(
