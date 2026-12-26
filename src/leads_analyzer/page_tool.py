@@ -15,6 +15,8 @@ from bs4 import BeautifulSoup
 from crewai_tools import ScrapeWebsiteTool
 from crewai_tools.security.safe_path import validate_url
 
+from leads_analyzer.pages_read import pages
+
 # The longest useful page in real runs was about 32,000 characters.
 MAX_CHARACTERS = 40_000
 MAX_BYTES = 3_000_000
@@ -54,4 +56,5 @@ class GuardedScrapeTool(ScrapeWebsiteTool):
         text = re.sub(r"\s+\n\s+", "\n", re.sub(r"[ \t]+", " ", text))
         if len(text) > MAX_CHARACTERS:
             text = text[:MAX_CHARACTERS] + "\n[The page is longer. Only the first part is shown.]"
+        pages.add(address, text)
         return "The following text is scraped website content:\n\n" + text

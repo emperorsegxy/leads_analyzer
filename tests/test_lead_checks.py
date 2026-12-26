@@ -1,12 +1,23 @@
 """Checks added after a real lead went out with the wrong person, story and news date."""
 
-import pytest
+from datetime import date
+from types import SimpleNamespace
 
+import pytest
+from crewai_tools import SerperDevTool
+
+from leads_analyzer import page_tool
+from leads_analyzer.crews.qualification_crew.qualification_crew import CriterionScore, LeadScore
+from leads_analyzer.pages_read import PagesRead, pages
+from leads_analyzer.pipeline_logic import limit_disputed_contact, qualification_total
 from leads_analyzer.research_quality import (
+    LEAD_ONLY_CONTACT,
     contact_title_check_notes,
+    research_report_citation_guardrail,
     review_research,
     use_source_dates,
 )
+from leads_analyzer.search_tool import GuardedSerperTool
 
 LEAD = {
     "company_name": "Harbour Homes",
@@ -117,3 +128,143 @@ def test_other_signals_are_left_alone(signal):
 def test_the_day_a_page_was_read_isnt_its_date():
     signal = f"- News [date: 2026-11-19] [source: {PROFILE}]"
     assert use_source_dates(signal, f"[source: {PROFILE}, read 2026-12-25]") == signal
+
+
+# ── What the researchers really read ─────────────────────────────────
+
+SITE = "https://harbourhomes.example"
+CLAIMED = f"- **Kola Adeleke** - CEO [source: {SITE}]"
+DATED_SOURCE = (
+    "- **Kola Bamidele-Cole** - Managing Director/CEO according to press sources "
+    "[source: The Daily, 28 Jul 2023; confirmed by other press]"
+)
+
+
+def read(*found):
+    record = PagesRead()
+    for address, text in found:
+        record.add(address, text)
+    return record
+
+
+def test_a_comma_inside_a_source_doesnt_delete_the_person():
+    kept = review_research(report(CLAIMED, DATED_SOURCE), lead=LEAD, today="2026-12-25").report
+    assert "Kola Bamidele-Cole" in kept.split("## Lead vs")[0]
+
+
+def test_a_contact_no_page_names_isnt_confirmed_by_the_companys_homepage():
+    seen = read(
+        (SITE, "Homes in three cities."),
+        (f"{SITE}/news/handover", "Our Managing Director, Mr Kola Bamidele-Cole, gave out keys."),
+        ("https://other.example", "Kola Adeleke is a footballer."),
+    )
+    found = review_research(report(CLAIMED, DATED_SOURCE), lead=LEAD, today="2026-12-25", pages=seen)
+    assert f"- **Kola Adeleke** - CEO {LEAD_ONLY_CONTACT}" in found.report
+    assert [(c.lead_value, c.research_value) for c in found.conflicts] == [
+        ("Kola Adeleke, CEO", "Kola Bamidele-Cole, Managing Director/CEO")
+    ]
+
+
+def test_a_contact_nobody_disputes_is_still_called_unconfirmed():
+    found = review_research(report(CLAIMED), lead=LEAD, today="2026-12-25", pages=read((SITE, "Homes.")))
+    assert found.conflicts == []
+    assert "no page the researchers read names `Kola Adeleke, CEO`" in contact_title_check_notes(
+        LEAD, found.report
+    )
+
+
+@pytest.mark.parametrize(
+    "address, text",
+    [
+        (f"{SITE}/team", "Meet Kola T. Adeleke, who founded the firm."),
+        ("https://news.example", "ADELEKE Kola, chief executive of Harbour Homes, said"),
+    ],
+)
+def test_a_contact_a_page_names_stays_as_written(address, text):
+    found = review_research(report(CLAIMED), lead=LEAD, today="2026-12-25", pages=read((address, text)))
+    assert CLAIMED in found.report
+
+
+def test_the_first_check_leaves_the_conflicts_the_compiler_wrote():
+    written = "- **Field**: Leadership: lead input `Kola Adeleke as CEO` vs research indicating `Kola Bamidele-Cole as CEO`"
+    _, checked = research_report_citation_guardrail(report(CLAIMED, conflicts=written))
+    assert written in checked
+    found = review_research(checked, lead=LEAD, today="2026-12-25")
+    assert [(c.lead_value, c.research_value) for c in found.conflicts] == [
+        ("Kola Adeleke as CEO", "Kola Bamidele-Cole as CEO")
+    ]
+
+
+def test_blank_lead_fields_never_become_conflicts():
+    found = review_research(
+        report(CLAIMED, conflicts="- Annual revenue: lead input was blank vs research not found"),
+        lead={**LEAD, "annual_revenue": ""},
+        today="2026-12-25",
+    )
+    assert found.conflicts == [] and "see model conflict" not in found.report
+
+
+def test_the_day_a_page_was_read_isnt_the_day_of_its_news():
+    signals = "\n".join(
+        [
+            f"- Overseas sales page with video tours [date: 2026-12-25] [source: {SITE}/abroad]",
+            f"- New estate launched [date: 2026-12-08] [source: {SITE}/news]",
+        ]
+    )
+    text = report(CLAIMED) + f"\n## Recent Signals\n- Overseas sales [dated 25 Dec 2026; source: {SITE}/abroad]\n"
+    found = review_research(text, lead=LEAD, recent_signals=signals, today="2026-12-25", pages=read((SITE, "x")))
+    abroad, launch = found.recent_signals.splitlines()
+    assert "[undated: not confirmed recent]" in abroad and "2026-12-25" not in abroad
+    assert "[recent: dated 2026-12-08" in launch
+    assert "dated 25 Dec 2026" not in found.report and f"source: {SITE}/abroad" in found.report
+
+
+def test_news_really_published_today_still_counts():
+    signals = f"- Partnership signed [date: 2026-12-25] [source: {SITE}/news/deal]"
+    page = read((f"{SITE}/news/deal", "Posted December 25th, 2026. Partnership signed."))
+    found = review_research(report(CLAIMED), lead=LEAD, recent_signals=signals, today="2026-12-25", pages=page)
+    assert "[recent: dated 2026-12-25" in found.recent_signals
+
+
+def test_the_tools_keep_what_they_read(monkeypatch):
+    class Page:
+        headers = {"Content-Type": "text/html"}
+        encoding = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def iter_content(self, _):
+            yield b"<p>Kola Adeleke, founder. 8 December 2026</p>"
+
+    monkeypatch.setattr(page_tool, "validate_url", lambda address: address)
+    monkeypatch.setattr(page_tool, "requests", SimpleNamespace(get=lambda *_, **__: Page()))
+    result = {
+        "searchParameters": {"q": "Ama Mensah Harbour Homes"},
+        "organic": [{"title": "Harbour Homes", "snippet": "Tunde Bello, CFO", "link": "https://news.example"}],
+    }
+    monkeypatch.setattr(SerperDevTool, "_run", lambda self, **_: result)
+    pages.clear()
+    try:
+        page_tool.GuardedScrapeTool().run(website_url=f"{SITE}/team")
+        GuardedSerperTool().run(search_query="Ama Mensah Harbour Homes")
+        assert pages.name_person("Kola Adeleke", LEAD) and pages.name_person("Tunde Bello", LEAD)
+        assert not pages.name_person("Ama Mensah", LEAD)  # Only in the question we asked.
+        assert pages.show_day(date(2026, 12, 8)) and not pages.show_day(date(2026, 12, 25))
+    finally:
+        pages.clear()
+
+
+# ── The score ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("check, points", [("disagrees with the lead input", 10), ("not contradicted", 20)])
+def test_a_disputed_contact_cant_score_as_the_decision_maker(check, points):
+    mark = CriterionScore(score=20, rationale="CEO.")
+    names = ("icp_fit", "budget_signal", "timing_signal", "decision_maker_access", "growth_indicators")
+    score = LeadScore(**dict.fromkeys(names, mark), total_score=100, threshold=60, qualified=True, reasoning="")
+    limited = limit_disputed_contact(score, f"Contact title check: {check}")
+    assert (limited.decision_maker_access.score, qualification_total(limited)) == (points, 80 + points)

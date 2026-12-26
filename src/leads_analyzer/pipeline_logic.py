@@ -83,6 +83,26 @@ def criterion_score(criterion: Any) -> int:
     return int(getattr(criterion, "score", 0) or 0)
 
 
+DISPUTED_CONTACT_LIMIT = 10
+
+
+def limit_disputed_contact(score: Any, title_check: str) -> Any:
+    """
+    The model gives a CEO full marks even when research names someone else as CEO.
+    Until a person settles it, the contact can't count as the decision maker.
+    """
+    access = score.decision_maker_access
+    if "disagrees with the lead input" not in title_check or access.score <= DISPUTED_CONTACT_LIMIT:
+        return score
+    limited = access.model_copy(
+        update={
+            "score": DISPUTED_CONTACT_LIMIT,
+            "rationale": f"{access.rationale} Held at {DISPUTED_CONTACT_LIMIT} because research names someone else in this role.",
+        }
+    )
+    return score.model_copy(update={"decision_maker_access": limited})
+
+
 def qualification_total(score: Any) -> int:
     """Sum the five 0–20 criteria. Ignores the model's total_score field."""
     fields = (
