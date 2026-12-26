@@ -12,8 +12,24 @@ from collections.abc import Iterable, Mapping
 from datetime import date
 from typing import Any
 
-from leads_analyzer.company_identity import lead_identity, mentions_lead_company, website_host
+from leads_analyzer.company_identity import (
+    BIG_PLACES,
+    LABEL_TOKENS,
+    NAMED_THING_RE,
+    company_name_tokens,
+    home_places,
+    lead_identity,
+    mentions_lead_company,
+    site_country,
+    website_host,
+)
 from leads_analyzer.signal_recency import normalize_text
+
+LAUNCH_RE = re.compile(
+    r"\b(?:(?:re)?launch(?:es|ed|ing)?|unveil(?:s|ed|ing)?|(?:goes|went) live"
+    r"|(?:grand|official) opening|debut(?:s|ed)?)\b",
+    re.IGNORECASE,
+)
 
 
 class PagesRead:
@@ -59,18 +75,98 @@ class PagesRead:
     def show_day(self, day: date, addresses: Iterable[str] = ()) -> bool:
         """Whether a page carries this day. Give addresses to look only at those pages."""
         wanted = {_address(item) for item in addresses}
-        month = day.strftime("%B").lower()
-        short = month[:3]
-        spelled = re.compile(
-            rf"\b0?{day.day}(?:st|nd|rd|th)? (?:{month}|{short}) {day.year}\b"
-            rf"|\b(?:{month}|{short}) 0?{day.day}(?:st|nd|rd|th)? {day.year}\b"
-            rf"|\b{day.year} {day.month:02d} {day.day:02d}\b"
-        )
+        spelled = _spelled(day)
         return any(
             spelled.search(normalize_text(text))
             for address, text in self._pages
             if not wanted or _address(address) in wanted
         )
+
+    def show_launch(self, subject: Iterable[str], first: date, last: date) -> bool:
+        """Whether a page says this was launched then, not just that something was written that day."""
+        words = {word for word in subject if word}
+        if first == last:
+            when = _spelled(first)
+        else:
+            when = re.compile(rf"\b(?:{first:%B}|{first:%b}) (?:\d{{1,2}} )?{first.year}\b", re.IGNORECASE)
+        in_address = re.compile(rf"/{first.year}/{first.month:02d}/" + (f"{first.day:02d}/" if first == last else ""))
+        for address, text in self._pages:
+            plain = normalize_text(text)
+            # The address of an article often repeats its headline.
+            heading = normalize_text(address.rstrip("/").rpartition("/")[2])
+            if in_address.search(address) and LAUNCH_RE.search(heading) and words & set(heading.split()):
+                return True
+            for launch in LAUNCH_RE.finditer(plain):
+                near = plain[max(0, launch.start() - 60) : launch.end() + 60].split()
+                around = plain[max(0, launch.start() - 110) : launch.end() + 110]
+                if words & set(near) and (when.search(around) or in_address.search(address)):
+                    return True
+        return False
+
+    def fit_lead(self, claim: str, addresses: Iterable[str], lead: Any, report: str = "") -> bool:
+        """
+        Whether news from another site is clearly about the lead's company, and not one with
+        the same name: the pages it cites give the company's country, city, website or contact,
+        or it names something found on the company's own site.
+        """
+        identity = lead_identity(lead)
+        home = website_host(identity["company_website"])
+        places = home_places(identity, report)
+        cited = [item for item in addresses if item]
+        if not self or not cited or not places:
+            return True  # There's nothing to compare it with.
+        hosts = {website_host(item) for item in cited}
+        if any(host == home or (home and host.endswith(f".{home}")) or site_country(host) in places for host in hosts):
+            return True
+
+        name = " ".join(company_name_tokens(identity["company_name"]))
+        exact = {_address(item) for item in cited}
+        read = [text for address, text in self._pages if _address(address) in exact]
+        # A bare homepage isn't the article, so look at what was read from that site.
+        read = read or [t for a, t in self._pages if website_host(a) in hosts and name in normalize_text(t)]
+        about = [part for text in read for part in _near(name, text)]
+
+        own = _straight(" ".join(text for address, text in self._pages if home and website_host(address) == home))
+        ordinary = LABEL_TOKENS | set(re.findall(r"\b[a-z][\w']*", own))
+        for thing in NAMED_THING_RE.findall(_straight(" . ".join([claim, *about]))):
+            plain = normalize_text(thing)
+            if (
+                len(plain) > 5
+                and thing in own
+                and name not in plain
+                and plain not in name
+                and not any(place in plain for place in BIG_PLACES)
+                # "Real Estate" is on every developer's site. "Harbour Heights" isn't.
+                and not {word.lower() for word in thing.split()} <= ordinary
+            ):
+                return True
+
+        seen = [normalize_text(item) for item in [*cited, *(about or [claim])]]
+        signs = places | {normalize_text(identity["contact_name"]), normalize_text(home)}
+        # "Nigeria" should also find "Nigerian", but "uk" shouldn't find "Ukraine".
+        sign = re.compile("|".join(rf"\b{re.escape(item)}" + (r"\b" if len(item) < 4 else "") for item in signs if item))
+        return any(sign.search(text) for text in seen)
+
+
+def _near(name: str, text: str) -> list[str]:
+    """The parts of a page around the company's name, because the rest can be about anyone."""
+    words = r"\W+".join(map(re.escape, name.split()))
+    named = [found.start() for found in re.finditer(rf"\b{words}\b", text, re.IGNORECASE)] if words else []
+    return [text[max(0, at - 400) : at + 400] for at in named] or [text[:2000]]
+
+
+def _straight(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace("’", "'").replace("‘", "'"))
+
+
+def _spelled(day: date) -> re.Pattern[str]:
+    month = day.strftime("%B").lower()
+    short = month[:3]
+    return re.compile(
+        rf"\b0?{day.day}(?:st|nd|rd|th)? (?:{month}|{short}) {day.year}\b"
+        rf"|\b(?:{month}|{short}) 0?{day.day}(?:st|nd|rd|th)? {day.year}\b"
+        rf"|\b{day.year} {day.month:02d} {day.day:02d}\b"
+    )
 
 
 def _address(url: str) -> str:

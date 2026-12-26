@@ -30,7 +30,8 @@ RECENCY_TAG_RE = re.compile(
 )
 SOURCE_TAG_RE = re.compile(r"\[source:\s*([^\]]+)\]", re.IGNORECASE)
 INFERENCE_TAG_RE = re.compile(r"\[inference(?::[^\]]*)?\]", re.IGNORECASE)
-NOT_THIS_COMPANY_RE = re.compile(r"\[not this company\]", re.IGNORECASE)
+NOT_THIS_COMPANY_RE = re.compile(r"\[(?:not this company|may be about another company)\]", re.IGNORECASE)
+ARTICLE_DATE_RE = re.compile(r"\[article date:[^\]]*\]", re.IGNORECASE)
 METADATA_LINE_RE = re.compile(
     r"(?:\*\*)?(?:date compiled|compiled date|compiled on|report date|year founded|"
     r"founded(?:\s+in)?|headquarters location)(?:\*\*)?\s*:",
@@ -58,9 +59,16 @@ MONTH_YEAR_RE = re.compile(
     re.IGNORECASE,
 )
 DAY_MONTH_YEAR_RE = re.compile(
-    r"\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|"
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(January|February|March|April|May|June|July|August|"
     r"September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|"
     r"Sep|Sept|Oct|Nov|Dec)\.?,?\s+((?:19|20)\d{2})\b",
+    re.IGNORECASE,
+)
+# "Dec 8, 2026", the usual American order.
+MONTH_DAY_YEAR_RE = re.compile(
+    r"\b(January|February|March|April|May|June|July|August|"
+    r"September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|"
+    r"Sep|Sept|Oct|Nov|Dec)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+((?:19|20)\d{2})\b",
     re.IGNORECASE,
 )
 QUARTER_RE = re.compile(r"\bQ([1-4])\s*((?:19|20)\d{2})\b", re.IGNORECASE)
@@ -247,12 +255,16 @@ def parse_as_of_period(text: str) -> tuple[date, date] | None:
             return point, point
         return date(year, month, 1), _month_end(year, month)
 
-    day_month = DAY_MONTH_YEAR_RE.search(haystack)
-    if day_month:
-        day = int(day_month.group(1))
-        month = MONTHS[day_month.group(2).lower().rstrip(".")]
-        year = int(day_month.group(3))
-        point = date(year, month, min(day, calendar.monthrange(year, month)[1]))
+    written = [
+        (found.start(), found[day], found[month], found[3])
+        for pattern, day, month in ((DAY_MONTH_YEAR_RE, 1, 2), (MONTH_DAY_YEAR_RE, 2, 1))
+        if (found := pattern.search(haystack))
+    ]
+    if written:
+        _, day, month_name, year = min(written)
+        month = MONTHS[month_name.lower()]
+        last = calendar.monthrange(int(year), month)[1]
+        point = date(int(year), month, min(max(int(day), 1), last))
         return point, point
 
     month_year = MONTH_YEAR_RE.search(haystack)
@@ -482,6 +494,7 @@ def _claim_text(text: str) -> str:
     cleaned = DATE_TAG_RE.sub(" ", cleaned)
     cleaned = AS_OF_TAG_RE.sub(" ", cleaned)
     cleaned = INFERENCE_TAG_RE.sub(" ", cleaned)
+    cleaned = ARTICLE_DATE_RE.sub(" ", cleaned)
     cleaned = URL_RE.sub(" ", cleaned)
     cleaned = re.sub(r"\[unverified\]", " ", cleaned, flags=re.IGNORECASE)
     return cleaned
@@ -938,11 +951,45 @@ def email_recency_issues(
                 f"'{_short(signal.text)}' is {signal.status} as of {as_of.isoformat()}. "
                 "Undated or ambiguous signals cannot support a current trigger."
             )
+    issues += launch_date_issues(email_text, recent_signals, report)
     unique: list[str] = []
     for issue in issues:
         if issue not in unique:
             unique.append(issue)
     return unique
+
+
+_LAUNCH = r"(?:(?:re)?launch(?:es|ed|ing)?|unveil(?:s|ed|ing)?|debut(?:s|ed)?|went live|go(?:es|ne) live)"
+_MONTH_WORD = r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
+# "launched 18 days ago", "just launched", "the first weeks after launch", "since the launch".
+TIMED_LAUNCH_RE = re.compile(
+    rf"\b{_LAUNCH}\b[^.?!]{{0,60}}?\b(?:\w+ (?:days?|weeks?|months?) ago|yesterday|(?:this|last|earlier this) (?:week|month)"
+    rf"|(?:on|in) (?:\d{{1,2}} )?{_MONTH_WORD}\b)"
+    rf"|\b(?:just|newly|recently|freshly) {_LAUNCH}\b"
+    rf"|\b(?:since|after|following|days into|weeks into|fresh from|fresh off)\b[^.,?!]{{0,40}}?\blaunch\b"
+    rf"|\b(?:recent|latest|new) (?:[\w'’-]+ ){{0,3}}launch\b|\bpost-launch\b|\blaunch (?:week|month)\b",
+    re.IGNORECASE,
+)
+
+
+def launch_date_issues(email_text: str, recent_signals: str, report: str = "") -> list[str]:
+    """Issues where the email says when something launched, but the date found is only an article's."""
+    timed = TIMED_LAUNCH_RE.search(email_text or "")
+    if not timed:
+        return []
+    from leads_analyzer.research_quality import launch_subject
+
+    written = set(normalize_text(email_text).split())
+    for line in f"{recent_signals}\n{report}".splitlines():
+        if not ARTICLE_DATE_RE.search(line) or NOT_THIS_COMPANY_RE.search(line):
+            continue
+        if launch_subject(line) & written:
+            return [
+                f"Email says when something launched ('{_short(timed.group(0), 80)}'), but the only date found is "
+                f"the day it was written about: '{_short(ARTICLE_DATE_RE.sub('', line), 120)}'. "
+                "Don't say or hint at how long ago it launched. Say what is true now, such as that it's on sale."
+            ]
+    return []
 
 
 def _service_relevant_section(report: str) -> str:
@@ -992,6 +1039,11 @@ def format_recency_notes(
         "Undated signals are not confirmed recent. Do not use stale, undated, or "
         "unconfirmed signals as a current trigger, and do not present old news as current.",
     ]
+    if any(ARTICLE_DATE_RE.search(signal.text) for signal in classified):
+        lines.append(
+            "A line tagged [article date: ...] only has the day something was written about. It may have launched "
+            "long before. Never say or hint at when it launched, such as 'launched last week' or 'since the launch'."
+        )
     if not classified:
         lines.append("No dated signals were recorded.")
         return "\n".join(lines)
@@ -1003,7 +1055,8 @@ def format_recency_notes(
             if signal.span
             else "no date"
         )
-        lines.append(f"- [{signal.status}] {date_label}: {_short(signal.text, 180)}")
+        written = "written about then, launch date not found; " if ARTICLE_DATE_RE.search(signal.text) else ""
+        lines.append(f"- [{signal.status}] {written}{date_label}: {_short(ARTICLE_DATE_RE.sub('', signal.text), 180)}")
     lines.append(
         "Counts: "
         + ", ".join(f"{name}={counts[name]}" for name in ("recent", "stale", "undated", "unconfirmed"))

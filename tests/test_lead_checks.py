@@ -19,6 +19,7 @@ from leads_analyzer.pipeline_logic import (
     use_checkers_verdicts,
 )
 from leads_analyzer.research_quality import (
+    ARTICLE_DATE,
     LEAD_ONLY_CONTACT,
     UNCONFIRMED_COMPANY,
     contact_title_check_notes,
@@ -27,6 +28,7 @@ from leads_analyzer.research_quality import (
     review_research,
     use_source_dates,
 )
+from leads_analyzer.signal_recency import email_recency_issues, parse_as_of_period
 from leads_analyzer.search_tool import GuardedSerperTool
 
 LEAD = {
@@ -393,3 +395,144 @@ def test_the_judge_cant_pass_what_the_checker_failed(layout):
 def test_the_judges_result_stands_when_the_checker_cant_be_read():
     result = judged(urgent="Not urgent enough.")
     assert use_checkers_verdicts(result, "All good, nine out of nine.") is result
+
+
+# ── Dates written month first ────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "written", ["Dec 8, 2026", "**Dec 8, 2026**: Launch", "8 Dec 2026", "December 8th, 2026", "8th December 2026", "Dec. 8 2026"]
+)
+def test_a_day_reads_the_same_in_either_order(written):
+    assert parse_as_of_period(written) == (date(2026, 12, 8), date(2026, 12, 8))
+
+
+def test_the_first_day_on_the_line_wins_in_either_order():
+    assert parse_as_of_period("Jan 3, 2025, then 4 March 2026")[0] == date(2025, 1, 3)
+    assert parse_as_of_period("4 March 2026, then Jan 3, 2025")[0] == date(2026, 3, 4)
+
+
+# ── A company with the same name ─────────────────────────────────────
+
+BUILDER = {**LEAD, "company_website": "https://harbourhomes.com.ng"}
+HOME = ("https://harbourhomes.com.ng", "Quay Heights is selling now. Talk to us from Lagos, New York or Dubai. Real Estate.")
+ABROAD = "https://citybuilder.example/2026/02/13/harbour-homes-loan"
+
+
+def signals_kept(line, *seen, lead=BUILDER):
+    found = review_research(report(CLAIMED, OTHER), lead=lead, recent_signals=line, today="2026-12-26", pages=read(HOME, *seen))
+    set_aside = found.report.split("### May Be Another Company")[1].split("###")[0]
+    return found, set_aside
+
+
+def test_news_about_a_same_named_company_is_set_aside():
+    line = f"- **Feb 13, 2026**: Harbour Homes lands $70M loan in New York [source: {ABROAD}]"
+    found, set_aside = signals_kept(line, (ABROAD, "Harbour Homes lands $70M loan for a New York tower. Real Estate."))
+    assert found.recent_signals == "" and "$70M" in set_aside and UNCONFIRMED_COMPANY in set_aside
+    # It stays where a person can read it, and out of everything the later steps are given.
+    assert "$70M" not in report_for_downstream(found.report) and "$70M" not in found.recency_notes
+
+
+def test_the_same_news_written_in_the_report_is_set_aside_once():
+    line = f"- **Feb 13, 2026**: Harbour Homes lands $70M loan in New York [source: {ABROAD}]"
+    text = report(CLAIMED, OTHER) + f"\n## Service-Relevant Signals\n{line}\n"
+    found = review_research(text, lead=BUILDER, recent_signals=line, today="2026-12-26", pages=read(HOME, (ABROAD, "A New York tower.")))
+    assert found.report.split("### May Be Another Company")[1].split("###")[0].count("$70M") == 1
+    assert "$70M" not in report_for_downstream(found.report)
+
+
+@pytest.mark.parametrize(
+    "address, page, claim, lead",
+    [
+        # Its country, in the page or in the page's address.
+        ("https://news.example/a", "Harbour Homes, a Nigerian developer, wins an award.", "Won an award", {}),
+        ("https://news.example.ng/a", "Harbour Homes wins an award.", "Won an award", {}),
+        ("https://ng.network.example/a", "Harbour Homes wins an award.", "Won an award", {}),
+        # Its contact, or something named on its own site.
+        ("https://news.example/a", "Harbour Homes is led by Kola Adeleke.", "Won an award", {}),
+        ("https://news.example/a", "Harbour Homes cuts deposits.", "Deposit cut at Quay Heights", {}),
+        # The person typed the place in the lead.
+        ("https://news.example/a", "Harbour Homes buys in New York.", "Bought a site", {"location": "Lagos and New York"}),
+    ],
+)
+def test_news_with_a_sign_of_the_company_is_kept(address, page, claim, lead):
+    line = f"- {claim} [date: 2026-11-02] [source: {address}]"
+    found, set_aside = signals_kept(line, (address, page), lead={**BUILDER, **lead})
+    assert claim in found.recent_signals and "- none" in set_aside
+
+
+def test_without_a_place_to_compare_nothing_is_set_aside():
+    line = "- Won an award [date: 2026-11-02] [source: https://news.example/a]"
+    lead = {**LEAD, "company_website": "https://harbourhomes.example"}
+    found, _ = signals_kept(line, ("https://news.example/a", "Harbour Homes wins."), lead=lead)
+    assert "Won an award" in found.recent_signals
+
+
+# ── The day of an article isn't the day of a launch ──────────────────
+
+POST = "https://harbourhomes.com.ng/journal/inside-quay-heights"
+LAUNCHED = f"- **Dec 8, 2026**: Launch of Quay Heights, a waterfront estate [source: {POST}]"
+EMAIL = "Quay Heights launched 18 days ago, with its own jetty."
+
+
+def test_a_blog_post_isnt_a_launch():
+    found, _ = signals_kept(LAUNCHED, (POST, "Dec 8, 2026 Inside Quay Heights: island living, reimagined. Now selling."))
+    assert ARTICLE_DATE in found.recent_signals and "[date: 2026-12-08]" in found.recent_signals
+    assert "written about then" in found.recency_notes
+    [issue] = email_recency_issues(EMAIL, found.recent_signals, found.report, "2026-12-26", company_name="Harbour Homes")
+    assert "launched 18 days ago" in issue
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["The first weeks after launch are a good time for Quay Heights.", "Since the Quay Heights launch, enquiries grew.",
+     "You just launched Quay Heights.", "Your recent Quay Heights launch caught my eye.", "Quay Heights launched in December."],
+)
+def test_hints_about_when_it_launched_are_caught_too(text):
+    signal = f"{LAUNCHED} [date: 2026-12-08] {ARTICLE_DATE}"
+    assert any("launched" in issue for issue in email_recency_issues(text, signal, "", "2026-12-26"))
+
+
+@pytest.mark.parametrize("text", ["Quay Heights is now selling, with its own jetty.", "Our review launches in January."])
+def test_other_wording_is_fine(text):
+    signal = f"{LAUNCHED} [date: 2026-12-08] {ARTICLE_DATE}"
+    assert email_recency_issues(text, signal, "", "2026-12-26") == []
+
+
+@pytest.mark.parametrize(
+    "address, page",
+    [
+        ("https://photos.example/p/1", "Exclusive launch of Quay Heights, December 8, 2026"),
+        ("https://news.example.ng/2026/12/08/harbour-homes-launches-quay-heights/", "Harbour Homes grows."),
+    ],
+)
+def test_a_launch_date_on_a_page_counts(address, page):
+    found, _ = signals_kept(LAUNCHED, (POST, "Dec 8, 2026 Inside Quay Heights."), (address, page))
+    assert ARTICLE_DATE not in found.recent_signals
+    assert email_recency_issues(EMAIL, found.recent_signals, found.report, "2026-12-26", company_name="Harbour Homes") == []
+
+
+# ── Leadership is people ─────────────────────────────────────────────
+
+
+def test_advertised_jobs_dont_become_leaders():
+    adverts = (
+        "- Named past roles: Sales Associate (x4, 2024), Head of Legal & Corporate Services, Digital Marketing\n"
+        "- Also: Video Editor, General Manager Sales & Marketing, Quantity Surveyor"
+    )
+    text = report("- Kola Adeleke, Managing Director [source: https://harbourhomes.example]", "- Head of Sales")
+    found = review_research(text, lead=LEAD, today="2026-12-26", research_corpus=adverts).report
+    leaders = found.split("## Leadership")[1].split("##")[0]
+    assert "Kola Adeleke" in leaders
+    assert not any(job in leaders for job in ("Associate", "Editor", "Head of"))
+
+
+def test_a_name_that_is_also_a_job_word_stays():
+    text = report("- Ada Sales, Managing Director [source: https://harbourhomes.example]")
+    assert "Ada Sales" in review_research(text, lead=LEAD, today="2026-12-26").report
+
+
+def test_an_advert_for_a_general_manager_of_marketing_isnt_market_news():
+    advert = "- General Manager Sales and Marketing [date: 2024-05-06] [source: https://jobs.example/harbour-homes]"
+    found = review_research(report() + f"\n## Hiring\n{advert}\n", lead=LEAD, today="2026-12-26").report
+    assert "General Manager Sales and Marketing" in report_for_downstream(found)

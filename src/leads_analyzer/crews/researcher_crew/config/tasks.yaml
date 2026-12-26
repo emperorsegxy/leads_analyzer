@@ -14,7 +14,10 @@ company_profile_task:
       current title from the company team, about, or leadership page.
       Record people only. Do not list place names, city fragments,
       organisations, or products as leaders. Keep one entry per person
-      and prefer the fullest sourced title.
+      and prefer the fullest sourced title. A job advert names a role,
+      not a person, so it never goes in the roster.
+    - Hiring: any roles advertised, each with the date it was posted and
+      its link
     - A 2-3 sentence summary of what the company does and who it serves
 
     Use the company website ({company_website}) as your primary source,
@@ -36,6 +39,9 @@ company_profile_task:
     industry alongside {company_name}; keep it when the company itself is
     the subject. A short acronym that is part of this company's own name
     is not, by itself, a look-alike.
+    Another company can have exactly the same name in another country.
+    The name alone proves nothing: the page must also show this company's
+    country, city, website, contact, or one of its own products.
 
     LEAD-SUPPLIED FACTS — compare, do not copy blindly
     - Contact: {contact_name}, {contact_title}
@@ -81,6 +87,9 @@ company_profile_task:
       Never put it on a claim unless the page itself shows that date. For
       a post marked "2w" or "3mo", work out the month and write
       [as-of: YYYY-MM].
+    - An article's date is the day it was written. Only say something
+      launched or opened on a date if the page says so. Otherwise write
+      what the page is, such as "Blog post about [product]".
 
     OUR SERVICE CATALOGUE — for context only, not to be repeated verbatim
     in the profile
@@ -242,6 +251,9 @@ research_report_task:
     the earlier tasks, including titles that differ from the lead input.
     Leadership entries must be people with roles, not places, products,
     or organisations. Keep one line per person and the fullest title.
+    Advertised roles go under Hiring with the date posted, never under
+    Leadership. An advert shows the company wanted that role then. It
+    doesn't show whether anyone holds it now.
     If Year Founded conflicts with the lead input, do not present the
     lead year as a sourced header fact.
     Highlight any gaps where information could not be confirmed. Write
@@ -253,6 +265,8 @@ research_report_task:
     anything new there either. Keep each signal's date or as-of period.
     If a time-sensitive claim elsewhere in the report has a date, keep
     that date on the same line. Do not drop dates while compiling.
+    Do not turn an article about something into its launch: keep the
+    wording of the earlier task.
     Do not date an inference with {today} or the report compile date.
     Date Compiled and Year Founded are report metadata, not signals.
 
@@ -299,13 +313,15 @@ research_report_task:
     6. Key Differentiators (each sourced)
     7. Leadership (every scraped or researched name and current title,
        each with a source URL when available)
-    8. Research Gaps (anything that could not be confirmed)
-    9. Service-Relevant Signals (compiled from the earlier tasks, or
+    8. Hiring (advertised roles, each with the date posted and a source,
+       or "none found")
+    9. Research Gaps (anything that could not be confirmed)
+    10. Service-Relevant Signals (compiled from the earlier tasks, or
        "none observed"; each signal dated or marked undated; inferences
        labelled)
-    10. Lead vs Research Conflicts (both values, with no guessed middle
+    11. Lead vs Research Conflicts (both values, with no guessed middle
        figure, or "none detected")
-    11. Sources (full URLs for every cited source; flag named sources
+    12. Sources (full URLs for every cited source; flag named sources
        that still lack a URL; do not list uncited sources)
   agent: lead_researcher
 
@@ -326,6 +342,9 @@ recent_signals_task:
     article may mention the wider industry alongside {company_name};
     keep it when the company is the subject. A short acronym that is
     part of this company's own name is not, by itself, a look-alike.
+    Another company can have exactly the same name in another country.
+    Search with the city or country as well as the name, and leave out
+    news from a page that shows no sign of being about this company.
     Do not date an inference with {today}. Date Compiled and Year
     Founded are not recent signals.
 
@@ -349,6 +368,10 @@ recent_signals_task:
       article's date beside another page's URL. A profile, tag or listing
       page is not a dated article: link to the article itself, or treat
       the signal as undated. The claim must be on the page you link to.
+    - That date is when the page was written. Only call something a launch
+      or an opening if the page says it launched or opened then. A post
+      about a product that is already on sale is "Blog post about
+      [product]", not a launch.
     - A named outlet without a URL is not enough for a recent trigger.
     - If a signal has no source link, mark it [unverified].
     - If a signal has no date or as-of period, mark it
