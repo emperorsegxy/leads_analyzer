@@ -232,7 +232,9 @@ services_research_task:
     catalogue is built to close — weak search visibility, thin or
     inconsistent LinkedIn activity, no real content strategy, review or
     reputation issues. Only flag what you directly observed, not what you
-    infer. If you do record an interpretation, label it [inference: ...].
+    infer. Never write that their website lacks something, such as reviews
+    or case studies: you only read part of it. Copy each price with what it
+    covers, such as the level, "from" or "up to". If you do record an interpretation, label it [inference: ...].
   expected_output: >
     A service map listing each product or service line with: its name,
     category, target customer segment, 2-3 key differentiators, and

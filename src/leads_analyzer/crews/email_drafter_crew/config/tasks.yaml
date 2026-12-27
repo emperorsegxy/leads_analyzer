@@ -166,12 +166,19 @@ email_draft_task:
 
     THEIR WEBSITE
     The report's "What Their Website Shows" section lists what their own
-    pages have. Before you say or hint that something is missing, hard to
-    find or less visible on their site, check that section. If it's there,
-    say so first, then say what could be better about it ("your homepage
-    has testimonials, but none sit beside the finished rooms"). If the
-    section says the site couldn't be opened, say nothing about what is
-    missing from it.
+    pages have. It isn't everything on the site. Never say or hint that
+    something is missing, hard to find or less visible there, and never
+    say how many pages were read. The code fails the email if you do. Talk
+    about what they do have, and what you would build from it ("your
+    homepage has client reviews. We'd turn the corporate one into a short
+    case study you can send with a quote").
+
+    FIGURES
+    Copy each figure with the words that say what it covers: the level
+    (basic, mid-range, luxury), "from", "up to", the period and the place.
+    "Your guide puts luxury kitchens at X" is right when X is only the top
+    level. FACT QUALITY has the pages' own words. The code compares every
+    figure with them and fails the email for a wrong or shortened one.
 
     DATES
     Only use a date that a research line about the same thing gives. The

@@ -96,8 +96,8 @@ operational_pain_task:
     the report contradict each other, do not collapse them into one pain.
     Do not use a claim tagged [not this company] as evidence.
     The report's "What Their Website Shows" section lists what their own
-    pages have. Never call something missing or thin on their site when
-    that section shows it. Say what is there and what is weak about it.
+    pages have. It isn't everything on the site, so never build a pain on
+    something being missing, thin or not found there. Those are removed.
 
     SIGNAL RECENCY
     {recency_notes}
@@ -185,8 +185,8 @@ strategic_pain_task:
     contradiction visible. Do not use a claim tagged [not this company]
     as evidence.
     The report's "What Their Website Shows" section lists what their own
-    pages have. Never call something missing or thin on their site when
-    that section shows it. Say what is there and what is weak about it.
+    pages have. It isn't everything on the site, so never build a pain on
+    something being missing, thin or not found there. Those are removed.
 
     SIGNAL RECENCY
     {recency_notes}

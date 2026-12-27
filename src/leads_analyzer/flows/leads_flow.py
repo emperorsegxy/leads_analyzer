@@ -30,6 +30,7 @@ from leads_analyzer.evidence import (
     sender_matches_company_person,
     text_reuses_excluded_claim,
 )
+from leads_analyzer.figures import figure_issues, page_passages, passages_note
 from leads_analyzer.lead_pain import align, merge_repeated_pains, rank_pains
 from leads_analyzer.own_reading import read_by_code
 from leads_analyzer.paths import (
@@ -65,7 +66,7 @@ from leads_analyzer.pipeline_logic import (
 )
 from leads_analyzer.pages_read import pages
 from leads_analyzer.research_quality import contact_title_check_notes, review_research
-from leads_analyzer.site_facts import absence_issues, add_site_section
+from leads_analyzer.site_facts import absence_issues, add_site_section, drop_missing_claims, drop_missing_pains
 from leads_analyzer.signal_recency import (
     apply_email_recency_gate,
     email_recency_issues,
@@ -139,6 +140,8 @@ class LeadsFlowState(BaseModel):
     recency_notes: str = ""
     # Searches or pages that didn't work, for a person to know what may be missing.
     search_problems: list[str] = Field(default_factory=list)
+    # The pages' own words around each figure. None for research from before they were kept.
+    page_passages: list[dict[str, str]] | None = None
     contact_title_check: str = ""
     reviewer_warnings: list[str] = Field(default_factory=list)
 
@@ -381,11 +384,13 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             research_corpus=corpus,
             pages=pages,
         )
-        quality.report = add_site_section(quality.report, lead, pages)
+        quality.report = add_site_section(drop_missing_claims(quality.report), lead, pages)
+        quality.recent_signals = drop_missing_claims(quality.recent_signals)
         self._use_research(
             {
                 "report": quality.report,
                 "search_problems": problems,
+                "page_passages": page_passages(quality.report, quality.recent_signals, lead, pages),
                 "recent_signals": quality.recent_signals,
                 "citation_notes": quality.citation_notes,
                 "fact_conflicts": quality.fact_conflicts,
@@ -411,6 +416,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             recency_notes=self.state.recency_notes,
             contact_title_check=self.state.contact_title_check,
             search_problems=self.state.search_problems,
+            page_passages=self.state.page_passages,
         )
 
     def _use_research(self, data: Mapping[str, Any]) -> None:
@@ -421,6 +427,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         self.state.recency_notes = data["recency_notes"]
         self.state.contact_title_check = data["contact_title_check"]
         self.state.search_problems = list(data.get("search_problems") or [])  # Older runs don't have it.
+        self.state.page_passages = data.get("page_passages")
         (output_dir() / "research_report.md").write_text(data["report"], encoding="utf-8")
 
     @listen(research_lead)
@@ -490,6 +497,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 title_check=self.state.contact_title_check,
             )
             merge_repeated_pains(profile)
+            drop_missing_pains(profile)
 
         self.pain_names = [
             pain.description
@@ -619,6 +627,14 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if not earlier:
             self._emit("match", "finished", **recommendation.model_dump())
 
+    def _known_figures(self) -> str:
+        """Figures we supplied ourselves, so no page has to give them."""
+        state = self.state
+        return "\n".join((state.service_catalogue, state.notes, state.employee_count, state.annual_revenue))
+
+    def _facts_quality(self) -> str:
+        return "\n\n".join(filter(None, (self.state.citation_notes, passages_note(self.state.page_passages))))
+
     def _dated_reason(self) -> bool:
         lead = {"company_name": self.state.company_name, "company_website": self.state.company_website}
         return has_dated_reason(
@@ -639,7 +655,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "industry": self.state.industry,
             "recent_signals": self.state.recent_signals,
             "research_report": report_for_downstream(self.state.research_report),
-            "citation_notes": self.state.citation_notes,
+            "citation_notes": self._facts_quality(),
             "fact_conflicts": self.state.fact_conflicts,
             "contact_title_check": self.state.contact_title_check,
             "today": self.state.today,
@@ -681,7 +697,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "iteration": iteration,
             "research_report": report_for_downstream(self.state.research_report),
             "recent_signals": self.state.recent_signals,
-            "citation_notes": self.state.citation_notes,
+            "citation_notes": self._facts_quality(),
             "fact_conflicts": self.state.fact_conflicts,
             "contact_title_check": self.state.contact_title_check,
             "today": self.state.today,
@@ -817,10 +833,11 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 whole, self.state.recent_signals, self.state.research_report,
                 parse_iso_date(self.state.today), self.state.company_name,
             )
-            wrong += absence_issues(whole, self.state.research_report)
+            wrong += absence_issues(whole)
+            wrong += figure_issues(whole, self.state.page_passages, self.state.research_report, self._known_figures())
             if wrong:
                 validation = fail_grounded(validation, wrong)
-                print("         The code found a wrong date or a claim their website contradicts.")
+                print("         The code found a date, a figure or a claim about their website that isn't right.")
 
             title_notes = contact_title_check_notes(
                 {

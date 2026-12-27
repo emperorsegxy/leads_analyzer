@@ -111,9 +111,14 @@ criteria_check_task:
 
     MISSING FROM THEIR SITE:
     If the email says or hints that something is missing, hard to find or
-    less visible on their website, compare it with "What Their Website
-    Shows" in the report. If the site has it and the email doesn't say so,
-    GROUNDED fails, however softly it is worded.
+    less visible on their website, GROUNDED fails, however softly it is
+    worded. Only some pages were read, so nobody can know that.
+
+    FIGURES:
+    Compare each price, count and percentage with the pages' own words
+    under FACT QUALITY, not with a summary in the report. If the page gives
+    it for one level, as a starting price or as a maximum, and the email
+    leaves that out, GROUNDED fails.
 
     Pass: every bare assertion traces to a sourced public signal, every
     unverified or inferred claim is framed as a hypothesis or question,
