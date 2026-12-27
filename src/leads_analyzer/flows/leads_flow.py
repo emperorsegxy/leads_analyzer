@@ -41,6 +41,9 @@ from leads_analyzer.paths import (
 )
 from leads_analyzer.pipeline_logic import (
     MAX_EMAIL_ITERATIONS,
+    TIMING_RULES,
+    clean_body,
+    clean_subject,
     email_passes,
     email_body_word_count,
     email_quality_key,
@@ -52,6 +55,7 @@ from leads_analyzer.pipeline_logic import (
     limit_disputed_contact,
     qualification_total,
     research_inputs,
+    settle_timing,
     settle_verdict,
     task_text,
     use_checkers_verdicts,
@@ -61,6 +65,7 @@ from leads_analyzer.research_quality import contact_title_check_notes, review_re
 from leads_analyzer.signal_recency import (
     apply_email_recency_gate,
     email_recency_issues,
+    has_dated_reason,
     today_iso,
 )
 
@@ -343,7 +348,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         signals = ""
         if result.pydantic is not None:
             signals = getattr(result.pydantic, "recent_signals", "") or ""
-        if not signals:
+        else:  # An empty answer means there's no news, so only a missing one is read as text.
             signals = result.raw or ""
 
         lead = {
@@ -599,6 +604,12 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if not earlier:
             self._emit("match", "finished", **recommendation.model_dump())
 
+    def _dated_reason(self) -> bool:
+        lead = {"company_name": self.state.company_name, "company_website": self.state.company_website}
+        return has_dated_reason(
+            self.state.recent_signals, self.state.research_report, self.state.today or None, lead
+        )
+
     def _email_drafter_inputs(
         self,
         rewrite_feedback: str,
@@ -632,6 +643,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "sender_name": self.state.sender_name,
             "sender_title": self.state.sender_title,
             "sender_company": self.state.sender_company,
+            "timing_rule": TIMING_RULES[self._dated_reason()],
             "min_words": self.limits.min_words,
             "max_words": self.limits.max_words,
             "rewrite_feedback": rewrite_feedback,
@@ -648,6 +660,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "email_subject": email.subject_line,
             "email_body": email.body,
             "word_count": email.word_count,
+            "timing_rule": TIMING_RULES[self._dated_reason()],
             "min_words": self.limits.min_words,
             "max_words": self.limits.max_words,
             "iteration": iteration,
@@ -729,7 +742,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 email = draft_result.pydantic
                 if email is None:
                     raise RuntimeError("Email drafter crew did not return a structured OutreachEmail.")
-                email.body = _normalise_dashes(email.body)
+                email.subject_line = clean_subject(email.subject_line)
+                email.body = clean_body(_normalise_dashes(email.body))
             email.word_count = email_body_word_count(
                 email.body,
                 (self.state.sender_name, self.state.sender_title, self.state.sender_company),
@@ -752,6 +766,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             validation = use_checkers_verdicts(
                 validation, task_text(validation_result, "criteria_check_task")
             )
+            validation = settle_timing(validation, self._dated_reason())
 
             recency_issues = email_recency_issues(
                 email.body,

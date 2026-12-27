@@ -20,6 +20,8 @@ from leads_analyzer.pages_read import pages
 # The longest useful page in real runs was about 32,000 characters.
 MAX_CHARACTERS = 40_000
 MAX_BYTES = 3_000_000
+# "[spb_text_block width="1/2"]", which WordPress leaves behind when a page builder is gone.
+SHORTCODE = re.compile(r"\[/?[a-z]+(?:_[a-z0-9]+)+(?:\s[^\]]{0,2000})?\]")
 READABLE = re.compile(r"^(text/|application/(.+\+)?(xml|json)\b|$)")
 
 
@@ -53,6 +55,7 @@ class GuardedScrapeTool(ScrapeWebsiteTool):
             charset = page.encoding if "charset" in page.headers.get("Content-Type", "") else None
 
         text = BeautifulSoup(bytes(body), "html.parser", from_encoding=charset).get_text(" ")
+        text = SHORTCODE.sub(" ", text)
         text = re.sub(r"\s+\n\s+", "\n", re.sub(r"[ \t]+", " ", text))
         if len(text) > MAX_CHARACTERS:
             text = text[:MAX_CHARACTERS] + "\n[The page is longer. Only the first part is shown.]"

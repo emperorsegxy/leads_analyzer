@@ -1,15 +1,16 @@
 """Running a lead from another program: progress, separate folders and the sender."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
 from crewai import LLM, Agent, BaseLLM, Crew, Task
 
 from leads_analyzer import paths
-from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import OutreachEmail
+from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import EmailDrafterCrew, OutreachEmail
 from leads_analyzer.crews.email_tracer_crew.email_tracer_crew import EmailTrace
-from leads_analyzer.crews.email_validator_crew.email_validator_crew import ValidationResult
+from leads_analyzer.crews.email_validator_crew.email_validator_crew import EmailValidatorCrew, ValidationResult
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import BuyerPainProfile
 from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainScores
 from leads_analyzer.crews.qualification_crew.qualification_crew import LeadScore
@@ -554,3 +555,25 @@ def test_researchers_share_the_pages_they_read(monkeypatch):
     for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "SERPER_API_KEY"):
         monkeypatch.setenv(key, "test-key")
     assert ResearchCrew().crew().cache
+
+
+def test_an_email_with_no_dated_reason_is_kept_and_marked(fake_crews, tmp_path):
+    seen = fake_crews()
+    events = []
+    state = run_lead(LEAD, workspace=tmp_path, on_event=events.append)
+
+    checked = next(e.data for e in events if e.step == "check" and e.state == "finished")
+    assert (checked["urgent"]["verdict"], checked["urgent"]["evidence"]) == ("none", "No dated reason found.")
+    assert checked["passed"] and state.email_passed and state.email_iteration == 1
+    assert state.recent_signals == ""  # "No recent signals found." isn't one.
+    for task in ("email_review_task", "validation_verdict_task"):
+        assert seen[task]["timing_rule"].startswith("NO DATED REASON")
+
+
+@pytest.mark.parametrize("crew, task", [(EmailDrafterCrew, "email_review_task"), (EmailValidatorCrew, "validation_verdict_task")])
+def test_the_writer_and_checker_get_everything_their_instructions_ask_for(crew, task, fake_crews, tmp_path):
+    seen = fake_crews()
+    run_lead(LEAD, workspace=tmp_path)
+    text = "\n".join(f"{t.description}\n{t.expected_output}" for t in crew().crew().tasks)
+    assert "{timing_rule}" in text
+    assert set(re.findall(r"\{([a-z_]+)\}", text)) <= set(seen[task])

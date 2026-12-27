@@ -89,7 +89,7 @@ def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
             (bool(rating.matching_services), "No service in the catalogue treats it."),
             (
                 pain.service_fit >= MIN_FIT,
-                f"Our best service for it scored {pain.service_fit} out of 10 for fit, "
+                f"Our best service scored {pain.service_fit} out of 10 for fixing it, "
                 f"and a lead pain needs at least {MIN_FIT}.",
             ),
             (

@@ -220,7 +220,7 @@ def test_a_problem_we_can_fix_beats_a_more_urgent_one_we_cant():
     result = rank(pain("Unfixable", (10, 10, 10), (4, 9, 9)), WEBSITE)
     assert result.lead_pain.pain == WEBSITE["pain"]
     [passed] = result.passed_over
-    assert passed.reason == "Our best service for it scored 4 out of 10 for fit, and a lead pain needs at least 5."
+    assert passed.reason == "Our best service scored 4 out of 10 for fixing it, and a lead pain needs at least 5."
 
 
 def test_urgency_still_decides_between_problems_we_can_fix():

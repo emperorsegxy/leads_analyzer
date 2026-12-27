@@ -30,12 +30,15 @@ from leads_analyzer.signal_recency import (
     DATE_TAG_RE,
     annotate_signal_line,
     annotate_signals,
+    drop_empty_findings,
     format_recency_notes,
     looks_like_event_line,
     looks_like_financial_table_line,
     looks_like_report_metadata,
     parse_as_of_period,
+    says_nothing_was_found,
     split_signal_items,
+    strip_recency_tags,
     today_iso,
     utc_today,
 )
@@ -153,7 +156,8 @@ _DEPARTMENT = (
     r"facilit(?:y|ies)|investments?|strategy|communications)"
 )
 TITLE_PHRASE_RE = re.compile(
-    r"\b("
+    # Without the first word, a Deputy CEO would read as the CEO.
+    r"\b((?:(?:Deputy|Acting|Interim|Assistant|Associate|Vice|Former)[\s-]+)?(?:"
     r"Group\s+Chief\s+Executive(?:\s+Officer)?|"
     r"Group\s+CEO|"
     r"Chief\s+Executive(?:\s+Officer)?|"
@@ -168,7 +172,7 @@ TITLE_PHRASE_RE = re.compile(
     r"Team\s+Lead(?:\s*,\s*|\s+of\s+)?[\w\s,&/-]{0,40}|"
     r"General\s+Manager"
     rf"(?:\s*[,–—-]?\s*(?:(?:of|for)\s+)?{_DEPARTMENT}(?:\s*(?:&|/|,|and)\s*{_DEPARTMENT})*)?"
-    r")\b",
+    r"))\b",
     re.IGNORECASE,
 )
 MARKDOWN_TEAM_RE = re.compile(
@@ -873,12 +877,22 @@ def title_core(title: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _roles(title: str) -> set[str]:
+    """Each job in a joined title: "Curator and CEO" is a curator and a CEO."""
+    parts = re.split(r"[/&,|+]|\band\b", title, flags=re.IGNORECASE)
+    return {core for part in parts if (core := title_core(part))}
+
+
 def titles_equivalent(lead_title: str, research_title: str) -> bool:
+    """Whether two titles for the same person agree. One can say less than the other."""
     lead_core = title_core(lead_title)
     research_core = title_core(research_title)
     if not lead_core or not research_core:
         return True
-    # "General Manager" is the same job as "General Manager, Sales". One just says less.
+    # Whole jobs are compared, so "Deputy CEO" and "Group CEO" still aren't "CEO".
+    ours, theirs = _roles(lead_title), _roles(research_title)
+    if ours <= theirs or theirs <= ours:
+        return True
     short, long = sorted((lead_core, research_core), key=len)
     return short == long or (short == "general manager" and long.startswith("general manager "))
 
@@ -1581,8 +1595,17 @@ def _join_conflict_sides(lines: list[str]) -> list[str]:
     return joined
 
 
+NO_VALUE_RE = re.compile(
+    r"^\W*(?:(?:left |was |is )?(?:blank|empty|missing|none|null|n/?a|tbd|unknown|undisclosed|unspecified)"
+    r"|not (?:\w+ )?(?:found|given|supplied|provided|specified|stated|disclosed|available|confirmed|known|applicable))?\W*$",
+    re.IGNORECASE,
+)
+
+
 def _is_real_conflict(field: str, conflict: FactConflict, lead: Mapping[str, str] | None) -> bool:
-    """The compiler also lists figures that agree, and ones the lead never gave."""
+    """The compiler also lists figures that agree, and ones that only one side gave."""
+    if NO_VALUE_RE.match(conflict.lead_value) or NO_VALUE_RE.match(conflict.research_value):
+        return False
     column = {"founding_year": "", "contact_role": "", "website": "company_website"}.get(field, field)
     if lead is not None and column in lead and not lead[column].strip():
         return False
@@ -2336,6 +2359,39 @@ def drop_viewing_dates(text: str, today: date, pages: PagesRead | None = None) -
     return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
 
 
+def drop_viewing_months(text: str, today: date, pages: PagesRead | None) -> str:
+    """
+    Told not to use the day they looked, the agents write its month: "as of December 2026" for
+    a blog last updated in April. This month only counts if the page shows a date in it.
+    """
+    if not pages:
+        return text
+    name = today.strftime("%B")
+    month = rf"(?:{name}|{name[:3]}\.?),? {today.year}"
+    range_ = rf"{today:%Y-%m}(?:-\d{{2}})?(?: to {today:%Y-%m}-\d{{2}})?"
+    tag = re.compile(rf"\s*\[(?:date|dated|as[- ]of):?\s*(?:{range_}|{month})\]", re.IGNORECASE)
+    words = re.compile(rf"\s*\(?\b(?:as of|as at|in|during|this month,?) {month}\b\)?|\b{month}\b", re.IGNORECASE)
+    fixed = []
+    for line in (text or "").splitlines():
+        bare = strip_recency_tags(line)
+        span = parse_as_of_period(bare) if _looks_like_claim(line) else None
+        if (
+            not span
+            or HEADING_RE.match(line.strip())
+            or looks_like_report_metadata(line)
+            or span[0] == span[1]
+            or span[0] != today.replace(day=1)
+            or (span[1].year, span[1].month) != (today.year, today.month)
+            or pages.show_month(today, extract_urls(line))
+        ):
+            fixed.append(line)
+            continue
+        undated = words.sub(" ", tag.sub("", bare))
+        undated = re.sub(r"(?<=\S)\s{2,}", " ", undated).rstrip()
+        fixed.append(f"{undated} [undated: not confirmed recent]")
+    return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
+
+
 UNCONFIRMED_COMPANY = "[may be about another company]"
 UNCONFIRMED_RE = re.compile(
     r"attribution\W+(?:is|remains)?\s*(?:still\s+)?(?:unconfirmed|not confirmed)"
@@ -2504,7 +2560,7 @@ def annotate_service_relevant_signals(report: str, today: str | date | None = No
         if in_quality or not in_signals or not _looks_like_claim(line):
             out.append(line)
             continue
-        if line_is_inference(line) or line_is_not_this_company(line):
+        if line_is_inference(line) or line_is_not_this_company(line) or says_nothing_was_found(line):
             out.append(line)
             continue
         out.append(_annotate_report_line(line, as_of))
@@ -2699,6 +2755,36 @@ def add_job_adverts(report: str, pages: PagesRead | None, lead: Any) -> str:
     return "\n".join([*lines[: at + 1], *section, *new, *lines[end:]])
 
 
+def add_founding_year(report: str, pages: PagesRead | None, lead: Any) -> str:
+    """
+    Fills in the year the company began when a page said it but the agents missed it, such as
+    "we started off at our first store in 2015". Two sources that disagree are both kept.
+    """
+    found = pages.founding_years(lead) if pages else []
+    if not found:
+        return report
+    lines = report.splitlines()
+    at = next((i for i, line in enumerate(lines) if YEAR_FOUNDED_HEADER_RE.match(line)), None)
+    known = _first_year(re.sub(r"\[[^\]]*\]", "", YEAR_FOUNDED_HEADER_RE.match(lines[at])[5])) if at is not None else ""
+    if re.fullmatch(r"\d{4}", known):
+        different = [item for item in found if item[0] != known]
+        if not different or re.search(rf"\b{different[0][0]}\b", lines[at]):
+            return report
+        lines[at] = f"{lines[at].rstrip()}; another page says {different[0][0]} [source: {different[0][1]}]"
+        return "\n".join(lines) + "\n"
+    line = f"- **Year founded:** {found[0][0]} [source: {found[0][1]}]"
+    if len(found) > 1:
+        line += f"; another page says {found[1][0]} [source: {found[1][1]}]"
+    if at is not None:
+        lines[at] = line
+    else:
+        overview = next((i for i, text in enumerate(lines) if HEADING_RE.match(text) and "overview" in text.lower()), None)
+        if overview is None:
+            return report
+        lines.insert(overview + 1, line)
+    return "\n".join(lines) + "\n"
+
+
 def review_research(
     report: str,
     lead: Any = None,
@@ -2720,6 +2806,8 @@ def review_research(
     cleaned = normalize_report_markup(_strip_quality_block(report))
     cleaned = drop_viewing_dates(cleaned, as_of, pages)
     recent_signals = drop_viewing_dates(recent_signals, as_of, pages)
+    cleaned = drop_viewing_months(cleaned, as_of, pages)
+    recent_signals = drop_empty_findings(drop_viewing_months(recent_signals, as_of, pages))
     cleaned = keep_unconfirmed_notes(cleaned, research_corpus, company_name)
     cleaned = mark_same_named_company(cleaned, lead, pages, cleaned)
     recent_signals = keep_unconfirmed_notes(recent_signals, research_corpus, company_name)
@@ -2731,6 +2819,7 @@ def review_research(
     cleaned = preserve_leadership_section(cleaned, research_corpus, company_name)
     if lead is not None:
         cleaned = add_job_adverts(cleaned, pages, lead)
+        cleaned = add_founding_year(cleaned, pages, lead)
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)
     cleaned = strip_false_unverified_labels(cleaned)

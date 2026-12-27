@@ -23,7 +23,9 @@ company_profile_task:
     Use the company website ({company_website}) as your primary source,
     supplemented by LinkedIn, Crunchbase, and any news coverage you find.
     Scrape the team, about, and leadership pages and keep every scraped
-    name and title. Use the search and scrape tools. Keep the full URL
+    name and title. Always open the About page when there is one. Words
+    such as "we started at our first store in 2015" give the year founded.
+    If two sources give different years, keep both with their sources. Use the search and scrape tools. Keep the full URL
     for every key fact. Prefer simple unquoted search terms. If a search
     fails, retry with simpler terms rather than dropping the finding.
 
@@ -82,9 +84,13 @@ company_profile_task:
       explicitly rather than leaving the event undated.
     - If you cannot find a date, mark the claim
       [undated: not confirmed recent]. Do not call it recent.
+    - Finding nothing is not a finding. Never date or list "no crisis
+      observed" or "no funding found" as a signal.
     - Compare each date with {today}. Older than 12 months is stale.
     - {today} is the day you are looking, not the day something happened.
-      Never put it on a claim unless the page itself shows that date. For
+      Never put it, or this month, on a claim unless the page itself
+      shows that date. "Their blog is active as of [this month]" is wrong
+      when the newest post is older: use the date of the newest post. For
       a post marked "2w" or "3mo", work out the month and write
       [as-of: YYYY-MM].
     - An article's date is the day it was written. Only say something
@@ -372,6 +378,10 @@ recent_signals_task:
       or an opening if the page says it launched or opened then. A post
       about a product that is already on sale is "Blog post about
       [product]", not a launch.
+    - Never use {today} or this month as the date unless the page shows
+      it. For a blog, use the date of its newest post.
+    - Something you looked for and did not find is not a signal. Leave
+      it out. If there is no dated news at all, return an empty string.
     - A named outlet without a URL is not enough for a recent trigger.
     - If a signal has no source link, mark it [unverified].
     - If a signal has no date or as-of period, mark it

@@ -34,6 +34,7 @@ LAUNCH_RE = re.compile(
 # How old a post is, as social sites show it: "2w", "3 weeks ago".
 AGE_RE = re.compile(r"\b(\d{1,2}) ?(?:(d|w|mo)|(day|week|month)s? ago)\b", re.IGNORECASE)
 AGE_DAYS = {"d": 1, "w": 7, "m": 30}
+_YEAR = r"(?:19|20)\d{2}"
 
 
 class PagesRead:
@@ -88,6 +89,67 @@ class PagesRead:
             for address, text in self._pages
             if not wanted or _address(address) in wanted
         )
+
+    def show_month(self, day: date, addresses: Iterable[str] = ()) -> bool:
+        """Whether a page carries any date in this month, written out or as an age such as "2w"."""
+        wanted = {_address(item) for item in addresses}
+        month = day.strftime("%B").lower()
+        name = rf"(?:{month}|{month[:3]})"
+        spelled = re.compile(
+            rf"\b{name} (?:\d{{1,2}}(?:st|nd|rd|th)? )?{day.year}\b"
+            rf"|\b{day.year} {day.month:02d}\b|\b\d{{1,2}} {day.month:02d} {day.year}\b"
+            # Social sites leave the year off this year's posts.
+            rf"|\b{name} \d{{1,2}}\b(?! \d{{4}})|\b\d{{1,2}}(?:st|nd|rd|th)? {name}\b(?! \d{{4}})"
+        )
+        for address, text in self._pages:
+            if wanted and _address(address) not in wanted:
+                continue
+            if f"/{day.year}/{day.month:02d}/" in address or spelled.search(normalize_text(text)):
+                return True
+            for age in AGE_RE.finditer(text):
+                posted = day - timedelta(days=int(age[1]) * AGE_DAYS[(age[2] or age[3])[0].lower()])
+                if (posted.year, posted.month) == (day.year, day.month):
+                    return True
+        return False
+
+    def founding_years(self, lead: Any) -> list[tuple[str, str]]:
+        """
+        When the company began, and the page that says so: its own site first, then the first
+        other page about it that gives a different year.
+        """
+        identity = lead_identity(lead)
+        home = website_host(identity["company_website"])
+        name = r"\W+".join(map(re.escape, company_name_tokens(identity["company_name"])))
+        if not name:
+            return []
+        named = rf"{name}(?:\W+(?:limited|ltd|company|co|group))?"
+        began = (
+            r" ?\W?(?:was |were |has been |have been )?(?:first |officially )?"
+            r"(?:founded|established|incorporated|began|started(?: off| out)?|opened (?:our|its) (?:first|doors))"
+            # "We started offering gift cards in 2019" isn't when they began.
+            rf"\b(?! \w+ing\b)[^.!?]{{0,60}}?\b(?:in|since) (?:[a-z]+ )?({_YEAR})\b"
+        )
+        ours = re.compile(
+            rf"\b(?:we|(?:the |our )?(?:company|brand|business|store|firm)|{named}){began}"
+            rf"|\b(?:founded|established|est\.?|incorporated|in business|trading|operating)\W+(?:in |since )?({_YEAR})\b",
+            re.IGNORECASE,
+        )
+        # A page about many companies has to give the year for this one: "Harbour Homes. Founded 2016".
+        theirs = re.compile(
+            rf"\b{named}(?:{began}|[^!?]{{0,120}}?[.|·•;:\n-]\s*(?:Founded|Established)\W+(?:in )?({_YEAR})\b)", re.IGNORECASE
+        )
+        own: list[tuple[str, str]] = []
+        other: list[tuple[str, str]] = []
+        for address, text in self._pages:
+            is_own = bool(home) and website_host(address) == home
+            if not is_own and not mentions_lead_company(text, identity):
+                continue
+            found = (ours if is_own else theirs).finditer(text)
+            (own if is_own else other).extend((next(filter(None, match.groups())), address) for match in found)
+        # A later branch or service can have its own year, so the earliest one is the company's.
+        first = min(own, default=None)
+        others = [item for item in other if not first or item[0] != first[0]]
+        return [item for item in (first, others[0] if others else None) if item]
 
     def show_launch(
         self, subject: Iterable[str], first: date, last: date, today: date | None = None
