@@ -16,7 +16,7 @@ from leads_analyzer.page_tool import job_advert, outline
 from leads_analyzer.pages_read import Advert, Outline, PagesRead, pages
 from leads_analyzer.pipeline_logic import fail_grounded
 from leads_analyzer.research_quality import review_research
-from leads_analyzer.site_facts import HEADING, UNREAD, absence_issues, add_site_section
+from leads_analyzer.site_facts import HEADING, UNREAD, absence_issues, add_site_section, drop_missing_claims, drop_missing_pains
 
 TODAY = "2026-12-27"
 SITE = "https://harbourhomes.example/"
@@ -273,7 +273,18 @@ def test_the_report_says_what_the_site_shows():
     section = SHOWN.partition(HEADING)[2]
     assert '- Client testimonials or reviews: on the homepage ("Testimonials")' in section
     assert '- Finished work: on the homepage ("Recent Work We Have Done")' in section
-    assert "- Not seen on the 1 page opened: Prices; A blog or news" in section
+    assert "Prices" not in section and "Never say or hint that something is missing" in section
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["Loved by Our Customers", "What people say about us", 'Customer Reviews\nMore\n"\nMy hampers came on time.\n— Ada O.\n"\nLovely'],
+)
+def test_reviews_are_found_under_other_names(words):
+    # A real site called them "Loved by Our Customers", and the email said there weren't any.
+    as_heading = add_site_section(REPORT, LEAD, seen(headings=[words]))
+    as_text = add_site_section(REPORT, LEAD, seen(site=f"Harbour Homes, Lekki. {'Doors. ' * 40}\n{words}\n"))
+    assert "Client testimonials or reviews: on the homepage" in (as_text if "\n" in words else as_heading)
 
 
 @pytest.mark.parametrize(
@@ -284,30 +295,59 @@ def test_the_report_says_what_the_site_shows():
         "Buyers can't see finished kitchens or hear from a client on your site.",
         "Reviews are hard to find on the homepage.",
         "From the outside, client voices on your site look thin.",
+        "I read 15 pages, and none of them had a review.",
+        "A review of 15 pages, including that one, didn’t turn up a client testimonial or example of a completed order.",
+        "I couldn't see any prices on your site.",
+        "Your website has no case studies.",
+        "Your homepage doesn't say who the founder is.",
+        "Your homepage has testimonials. They're not shown beside the finished rooms on the projects page online.",
+        "Do buyers ask for reviews they can't find on your site?",
     ],
 )
-def test_an_email_cant_say_something_is_missing_when_its_there(claim):
-    assert absence_issues(claim, SHOWN)
+def test_an_email_cant_say_something_is_missing(claim):
+    assert absence_issues(claim)
 
 
 @pytest.mark.parametrize(
     "claim",
     [
-        "Your homepage has testimonials and your projects page has photos. The two don't sit together on the site, so a buyer can't see a client's words beside the finished room.",
-        "I couldn't see any prices on your site.",
+        "Your homepage has client reviews. We'd turn the corporate one into a short case study you can send with a quote.",
+        "If your gifting page doesn't show up on Google, a buyer can ask someone else for a quote.",
+        "If nobody owns the next follow-up, a customer can leave with no agreed next step toward a quote.",
+        "Your site teams have no spare week in December.",
+        "The handoff from quote to dispatch has no visible single owner.",
         "Are your site teams missing handover dates on projects?",
-        "There are reviews on your website, but it's hard to see who wrote them.",
         "Your testimonials are a year or two old.",
     ],
 )
 def test_an_honest_line_about_their_site_is_fine(claim):
-    assert not absence_issues(claim, SHOWN)
+    assert not absence_issues(claim)
 
 
-def test_nothing_is_missing_from_a_site_nobody_could_open():
-    unread = add_site_section(REPORT, LEAD, seen(site=""))
-    assert "couldn't be opened" in absence_issues(CLAIM, unread)[0]
-    assert not absence_issues(CLAIM, REPORT)  # A run from before this check.
+def test_a_missing_claim_never_leaves_the_research():
+    line = "- Their website has no client testimonials [inference: based on the pages opened]"
+    report = f"{REPORT}{line}\n- Hiring page has no dates\n## Research Gaps\n- No reviews were found on their website\n"
+    kept = drop_missing_claims(report)
+    assert line not in kept and "Hiring page has no dates" in kept and "No reviews were found" in kept
+    # The section the engine adds afterwards isn't one of these claims.
+    assert drop_missing_claims(SHOWN) == SHOWN
+
+
+def test_problems_built_on_a_missing_claim_are_dropped():
+    def pain(text):
+        return SimpleNamespace(description=text)
+
+    missing = pain("The site audit did not see client testimonials on the 15 pages opened, so buyers have little proof.")
+    real = pain("Quotes wait because nobody owns the follow-up.")
+    profile = SimpleNamespace(
+        operational_pain_points=[real], strategic_pain_points=[missing],
+        primary_trigger="They sell to companies. Their website has no case studies.", messaging_angle="Proof", buyer_context="",
+    )
+    drop_missing_pains(profile)
+    assert (profile.operational_pain_points, profile.strategic_pain_points) == ([real], [])
+    assert profile.primary_trigger == "They sell to companies."
+    only = SimpleNamespace(operational_pain_points=[], strategic_pain_points=[missing], primary_trigger="", messaging_angle="", buyer_context="")
+    assert len(drop_missing_pains(only).strategic_pain_points) == 1  # Ranking needs one. The email check still stops the claim.
 
 
 def test_headings_and_links_are_read_from_a_page():
