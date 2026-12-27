@@ -96,6 +96,7 @@ class GuardedSerperTool(SerperDevTool):
         query = str(kwargs.get("search_query") or kwargs.get("query") or "")
         if not query_looks_malformed(query):
             pages.searches.append((query, not (isinstance(found, dict) and found.get("error"))))
+            pages.record_search(query, found)
         return found
 
     def _try(self, **kwargs: Any) -> Any:

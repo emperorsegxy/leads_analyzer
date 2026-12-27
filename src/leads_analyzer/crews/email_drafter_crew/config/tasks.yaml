@@ -273,6 +273,9 @@ email_draft_task:
     Rewrite direction: {rewrite_feedback}
     Blocking issues to fix:
     {blocking_issues}
+    If the rewrite direction says to stop using a signal or claim, do
+    not hook on it again. If it says "No dated reason found", drop the
+    why-now claim and make the case on the problem alone.
     What is working — preserve these:
     {positive_notes}
   expected_output: >

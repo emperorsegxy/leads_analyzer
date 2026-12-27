@@ -101,7 +101,8 @@ def test_a_page_nobody_opened_is_judged_on_the_search_result():
     claim = f"- New showroom opened [date: 2026-12-04] [source: {SITE}/news/showroom]"
     result = (f"{SITE}/news/showroom", "Harbour Homes opens showroom", "Dec 4, 2026")
     assert "[recent: dated 2026-12-04" in signal(claim, results=[result])
-    assert UNDATED in signal(claim, results=[(*result[:2], "Nov 2, 2026")])
+    recovered = signal(claim, results=[(*result[:2], "Nov 2, 2026")])
+    assert "2026-11-02" in recovered and "2026-12-04" not in recovered
     assert UNDATED in signal(claim)
 
 

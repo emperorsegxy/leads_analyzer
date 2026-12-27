@@ -36,6 +36,7 @@ def run_lead(
     check_only: bool = False,
     rewrite: Rewrite | None = None,
     service: str | None = None,
+    recheck_links: list | None = None,
 ) -> LeadsFlowState:
     """
     Run the whole pipeline and return its final state.
@@ -90,7 +91,10 @@ def run_lead(
             for step, data in changed.items():
                 if on_event:
                     on_event(StepEvent(step, "finished", data=data))
-            flow.kickoff(inputs=dict(lead))
+            payload = dict(lead)
+            if recheck_links is not None:
+                payload["recheck_links"] = recheck_links
+            flow.kickoff(inputs=payload)
             return LeadsFlowState.model_validate(flow.state.model_dump())
     finally:
         _running.release()

@@ -1,3 +1,4 @@
+import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -33,7 +34,7 @@ from leads_analyzer.evidence import (
 )
 from leads_analyzer.figures import figure_issues, page_passages, passages_note
 from leads_analyzer.lead_pain import align, merge_repeated_pains, rank_pains
-from leads_analyzer.own_reading import read_by_code
+from leads_analyzer.own_reading import own_search_summary, parse_recheck_links, read_by_code, recheck_earlier_links
 from leads_analyzer.paths import (
     archive_run_outputs,
     build_run_meta,
@@ -67,7 +68,9 @@ from leads_analyzer.pipeline_logic import (
 )
 from leads_analyzer.pages_read import pages
 from leads_analyzer.research_quality import contact_title_check_notes, review_research
+from leads_analyzer.rewrite_loop import next_rewrite_step, quoted_rejections, rejection_reason, timing_problem
 from leads_analyzer.site_facts import absence_issues, add_site_section, drop_missing_claims, drop_missing_pains
+from leads_analyzer.unreadable import drop_unreadable_claims, drop_unreadable_pains
 from leads_analyzer.signal_recency import (
     apply_email_recency_gate,
     email_recency_issues,
@@ -133,6 +136,7 @@ class LeadsFlowState(BaseModel):
     sender_name: str = ""
     sender_title: str = ""
     sender_company: str = ""
+    recheck_links: list = Field(default_factory=list)
 
     # ── Research ─────────────────────────────────────────────────────
     research_report: str = ""
@@ -141,6 +145,8 @@ class LeadsFlowState(BaseModel):
     recency_notes: str = ""
     # Searches or pages that didn't work, for a person to know what may be missing.
     search_problems: list[str] = Field(default_factory=list)
+    own_search: dict = Field(default_factory=dict)
+    recheck: dict = Field(default_factory=dict)
     # The pages' own words around each figure. None for research from before they were kept.
     page_passages: list[dict[str, str]] | None = None
     contact_title_check: str = ""
@@ -385,12 +391,30 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             research_corpus=corpus,
             pages=pages,
         )
-        quality.report = add_site_section(drop_missing_claims(quality.report), lead, pages)
-        quality.recent_signals = drop_missing_claims(quality.recent_signals)
+        quality.report = add_site_section(drop_unreadable_claims(drop_missing_claims(quality.report), pages), lead, pages)
+        quality.recent_signals = drop_unreadable_claims(drop_missing_claims(quality.recent_signals), pages)
+        recheck = recheck_earlier_links(
+            parse_recheck_links(self.state.model_dump()),
+            lead,
+            self.state.today,
+            pages=pages,
+        )
+        kept_lines = [
+            f"- {item.get('claim') or 'Earlier news'} [date: {item['confirmed_date']}] [source: {item['url']}]"
+            for item in recheck.get("kept") or []
+            if item.get("confirmed_date")
+        ]
+        if kept_lines:
+            quality.recent_signals = "\n".join(filter(None, [quality.recent_signals, *kept_lines]))
+        search_summary = own_search_summary(pages)
+        (output_dir() / "own_search.json").write_text(json.dumps(search_summary, indent=2) + "\n", encoding="utf-8")
+        (output_dir() / "recheck_links.json").write_text(json.dumps(recheck, indent=2) + "\n", encoding="utf-8")
         self._use_research(
             {
                 "report": quality.report,
                 "search_problems": problems,
+                "own_search": search_summary,
+                "recheck": recheck,
                 "page_passages": page_passages(quality.report, quality.recent_signals, lead, pages),
                 "recent_signals": quality.recent_signals,
                 "citation_notes": quality.citation_notes,
@@ -417,6 +441,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             recency_notes=self.state.recency_notes,
             contact_title_check=self.state.contact_title_check,
             search_problems=self.state.search_problems,
+            own_search=self.state.own_search,
+            recheck=self.state.recheck,
             page_passages=self.state.page_passages,
         )
 
@@ -428,6 +454,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         self.state.recency_notes = data["recency_notes"]
         self.state.contact_title_check = data["contact_title_check"]
         self.state.search_problems = list(data.get("search_problems") or [])  # Older runs don't have it.
+        self.state.own_search = dict(data.get("own_search") or {})
+        self.state.recheck = dict(data.get("recheck") or {})
         self.state.page_passages = data.get("page_passages")
         (output_dir() / "research_report.md").write_text(data["report"], encoding="utf-8")
 
@@ -499,6 +527,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             )
             merge_repeated_pains(profile)
             drop_missing_pains(profile)
+            drop_unreadable_pains(profile, pages)
             strip_event_details(
                 profile,
                 self.state.research_report,
@@ -645,6 +674,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         return "\n\n".join(filter(None, (self.state.citation_notes, passages_note(self.state.page_passages))))
 
     def _dated_reason(self) -> bool:
+        if getattr(self, "_drop_timing", False):
+            return False
         lead = {"company_name": self.state.company_name, "company_website": self.state.company_website}
         return has_dated_reason(
             self.state.recent_signals, self.state.research_report, self.state.today or None, lead
@@ -764,6 +795,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         positive_notes: list[str] = []
         best_key: tuple[int, int, int] | None = None
         best_snapshot: dict | None = None
+        rewrite_history: list = []
+        drop_timing = False
         out = output_dir()
 
         while True:
@@ -807,7 +840,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             validation = use_checkers_verdicts(
                 validation, task_text(validation_result, "criteria_check_task")
             )
-            validation = settle_timing(validation, self._dated_reason())
+            validation = settle_timing(validation, False if drop_timing else self._dated_reason())
 
             recency_issues = email_recency_issues(
                 email.body,
@@ -849,9 +882,14 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 whole, self.state.recent_signals, self.state.research_report,
                 today, self.state.company_name, extra=extra,
             )
+            quoted = quoted_rejections(list(wrong) + list(validation.blocking_issues or []), whole)
             if wrong:
-                validation = fail_grounded(validation, wrong)
+                validation = fail_grounded(validation, quoted or wrong)
                 print("         The code found a date, a figure or a claim about their website that isn't right.")
+            elif validation.blocking_issues:
+                kept_issues = quoted_rejections(list(validation.blocking_issues), whole)
+                if kept_issues != list(validation.blocking_issues):
+                    validation = validation.model_copy(update={"blocking_issues": kept_issues})
 
             title_notes = contact_title_check_notes(
                 {
@@ -928,7 +966,37 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 )
                 break
 
+            issues = quoted_rejections(list(validation.blocking_issues or []), whole)
+            if issues:
+                validation = validation.model_copy(update={"blocking_issues": issues})
+            reason = rejection_reason(validation, issues)
+            claim = issues[0] if issues else reason
+            step = next_rewrite_step(
+                rewrite_history,
+                reason,
+                timing=timing_problem(reason, validation) and not drop_timing,
+                claim=claim,
+            )
+            rewrite_history.append(step)
+            if step.action == "stop":
+                assert best_snapshot is not None
+                self._apply_draft(
+                    best_snapshot["email"],
+                    best_snapshot["validation"],
+                    best_snapshot["iteration"],
+                    False,
+                )
+                print(
+                    f"         Stopped after a repeated rejection. Best draft kept "
+                    f"(iteration {best_snapshot['iteration']})."
+                )
+                break
             rewrite_feedback = validation.rewrite_direction
+            if step.instruction:
+                rewrite_feedback = "\n".join(part for part in (rewrite_feedback, step.instruction) if part)
+            if step.action == "drop_timing":
+                drop_timing = True
+                self._drop_timing = True
             if self.rewrite:
                 rewrite_feedback = self.rewrite.feedback(rejected=rewrite_feedback)
             blocking_issues = validation.blocking_issues

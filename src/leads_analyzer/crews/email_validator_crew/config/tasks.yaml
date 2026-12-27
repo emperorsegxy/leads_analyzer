@@ -125,7 +125,9 @@ criteria_check_task:
     no disputed figure is stated as settled, no stale or undated event
     is presented as current, and the named pain is consistent with
     {lead_pain}.
-    Fail: quote each failing claim, state whether it is an unsourced
+    Fail: quote the exact offending sentence from the email. If no
+    sentence in the email is at fault, it is not a valid rejection.
+    Quote each failing claim, state whether it is an unsourced
     assertion, an unverified report claim stated as fact, an unhedged
     inference, a disputed figure, old news presented as current, an
     undated signal used as a current trigger, or a pain that does not

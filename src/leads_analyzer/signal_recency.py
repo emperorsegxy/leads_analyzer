@@ -42,6 +42,17 @@ FOUNDED_BACKGROUND_RE = re.compile(
     re.IGNORECASE,
 )
 TABLE_ROW_RE = re.compile(r"^\s*\|.+\|\s*$")
+# Being unfunded, or having no funding rounds, is a background fact, not news.
+FUNDING_ABSENCE_RE = re.compile(
+    r"\b(?:unfunded|no (?:recent |new |public |known )?(?:funding|investment) rounds?|"
+    r"no recent funding|without (?:a |any )?(?:recent )?funding(?: rounds?)?)\b",
+    re.IGNORECASE,
+)
+REAL_FUNDING_NEWS_RE = re.compile(
+    r"\b(?:raised|raises|raising|secured|closed|announced)\b.{0,40}\b(?:funding|round|investment)\b"
+    r"|\b(?:funding|investment) round\b.{0,20}\b(?:raised|closed|announced)\b",
+    re.IGNORECASE,
+)
 # "No reputation trigger observed", "None found". Looking and finding nothing isn't news.
 FOUND_NOTHING_RE = re.compile(
     r"^\W*(?:there (?:is|are|was|were|has been|have been) )?(?:"
@@ -438,7 +449,12 @@ def looks_like_inference_signal(text: str) -> bool:
 
 
 def says_nothing_was_found(text: str) -> bool:
-    return bool(FOUND_NOTHING_RE.match(re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", text or "")))
+    plain = re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", text or "")
+    if FOUND_NOTHING_RE.match(plain):
+        return True
+    if FUNDING_ABSENCE_RE.search(plain) and not REAL_FUNDING_NEWS_RE.search(plain):
+        return True
+    return False
 
 
 def drop_empty_findings(signals: str) -> str:

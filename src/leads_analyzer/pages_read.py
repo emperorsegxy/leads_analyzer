@@ -79,6 +79,8 @@ class PagesRead:
         self._adverts: dict[str, Advert] = {}
         self._outlines: dict[str, Outline] = {}
         self.searches: list[tuple[str, bool]] = []  # What was searched for, and whether it worked.
+        self.failed_opens: dict[str, str] = {}  # Pages that wouldn't open, and the error text.
+        self.search_log: list[dict[str, Any]] = []  # Full record of each search the engine ran.
 
     def __bool__(self) -> bool:
         return bool(self._pages)
@@ -91,6 +93,8 @@ class PagesRead:
         self._adverts.clear()
         self._outlines.clear()
         self.searches.clear()
+        self.failed_opens.clear()
+        self.search_log.clear()
 
     def add(
         self,
@@ -122,6 +126,47 @@ class PagesRead:
 
     def opened(self, address: str) -> bool:
         return any(_address(item) == _address(address) for item, _ in self._opened)
+
+    def fail_open(self, address: str, reason: str) -> None:
+        """A page that wouldn't open. Its error text is not evidence about the company."""
+        if address:
+            self.failed_opens[_address(address)] = reason or "page wouldn't open"
+
+    def open_failed(self, address: str) -> str:
+        return self.failed_opens.get(_address(address), "")
+
+    def record_search(
+        self,
+        query: str,
+        found: Any,
+        *,
+        opened: list[str] | None = None,
+        failed_to_open: list[dict[str, str]] | None = None,
+        rejected: list[dict[str, str]] | None = None,
+    ) -> None:
+        results = []
+        if isinstance(found, Mapping):
+            for kind in ("organic", "news", "peopleAlsoAsk"):
+                for item in found.get(kind) or []:
+                    if isinstance(item, Mapping):
+                        results.append(
+                            {
+                                "title": str(item.get("title") or ""),
+                                "link": str(item.get("link") or ""),
+                                "snippet": str(item.get("snippet") or ""),
+                                "date": str(item.get("date") or ""),
+                            }
+                        )
+        self.search_log.append(
+            {
+                "query": query,
+                "worked": not (isinstance(found, Mapping) and found.get("error")),
+                "results": results,
+                "opened": list(opened or []),
+                "failed_to_open": list(failed_to_open or []),
+                "rejected": list(rejected or []),
+            }
+        )
 
     def posted(self, address: str) -> date | None:
         return self._posted.get(_address(address))
@@ -223,7 +268,46 @@ class PagesRead:
             near = page in wanted or not opened or page.partition("/")[0] in hosts
             if near and (day in _days_in(text, today) or (page in wanted and _age_fits(text, day, today))):
                 return day
-        return None
+        recovered = self.recovered_day(addresses, today)
+        return recovered
+
+    def recovered_day(self, addresses: Iterable[str], today: date) -> date | None:
+        """The one real day on the post or its search result. Two dates are never guessed between."""
+        wanted = {_address(item) for item in addresses}
+        days: set[date] = set()
+        for address, text in (*self._opened, *self._pages):
+            if _address(address) in wanted:
+                days |= {item for item in _days_in(text, today) if item <= today}
+        return next(iter(days)) if len(days) == 1 else None
+
+    def recovered_month(self, addresses: Iterable[str], today: date) -> date | None:
+        """The month, when that is all the post or search result makes certain."""
+        if self.recovered_day(addresses, today):
+            return None
+        wanted = {_address(item) for item in addresses}
+        months: set[tuple[int, int]] = set()
+        month_re = re.compile(
+            r"\b(january|february|march|april|may|june|july|august|september|october|november|december|"
+            r"jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.?,?\s+((?:19|20)\d{2})\b",
+            re.IGNORECASE,
+        )
+        names = {
+            "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4, "apr": 4,
+            "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8,
+            "september": 9, "sep": 9, "sept": 9, "october": 10, "oct": 10, "november": 11, "nov": 11,
+            "december": 12, "dec": 12,
+        }
+        for address, text in (*self._opened, *self._pages):
+            if _address(address) not in wanted:
+                continue
+            for found in month_re.finditer(text or ""):
+                months.add((int(found.group(2)), names[found.group(1).lower().rstrip(".")]))
+            for day in _days_in(text, today):
+                months.add((day.year, day.month))
+        if len(months) != 1:
+            return None
+        year, month = next(iter(months))
+        return date(year, month, 1)
 
     def show_month(self, day: date, addresses: Iterable[str] = ()) -> bool:
         """Whether a page carries any date in this month, written out or as an age such as "2w"."""

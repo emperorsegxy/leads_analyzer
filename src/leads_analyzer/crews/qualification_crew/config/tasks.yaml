@@ -57,7 +57,9 @@ icp_and_growth_task:
     not confirmed recent. Stale news is dated, not current momentum.
     Growth potential can still be scored from an operating commercial
     motion, products, customers, or a stated expansion path, even when a
-    funding round is not confirmed.
+    funding round is not confirmed. "Unfunded", "no funding rounds" and
+    "no recent funding rounds" are background facts. They never raise
+    growth_indicators.
 
     icp_fit (0–20):
     - 0–5: outside the ICP (no commercial motion, or clearly cannot use
@@ -118,7 +120,8 @@ signals_analysis_task:
     Score timing_signal from dated, sourced events within 12 months of
     {today}. A 2018 raise or a 2023 expansion plan is stale as of {today}.
     Undated signals are not confirmed recent and cannot support a high
-    timing score.
+    timing score. "Unfunded", "no funding rounds" and "no recent funding
+    rounds" are not news and never raise timing_signal.
 
     BUDGET STANDARD
     3GS sells to startups, small companies, SMEs, mid-sized companies,

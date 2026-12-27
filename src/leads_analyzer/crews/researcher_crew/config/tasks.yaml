@@ -87,7 +87,13 @@ company_profile_task:
     - If you cannot find a date, mark the claim
       [undated: not confirmed recent]. Do not call it recent.
     - Finding nothing is not a finding. Never date or list "no crisis
-      observed" or "no funding found" as a signal.
+      observed" or "no funding found" as a signal. "Unfunded", "no
+      funding rounds" and "no recent funding rounds" are background
+      facts: they may stay in the report, but they are never news, never
+      dated as news, and never a reason to raise timing or growth.
+    - A page that couldn't be opened says nothing about the company.
+      Do not use an unreadable page, including a LinkedIn page that
+      would not load, as evidence. Leave those claims out.
     - Compare each date with {today}. Older than 12 months is stale.
     - {today} is the day you are looking, not the day something happened.
       Never put it, or this month, on a claim unless the page itself
@@ -386,6 +392,12 @@ recent_signals_task:
       it. For a blog, use the date of its newest post.
     - Something you looked for and did not find is not a signal. Leave
       it out. If there is no dated news at all, return an empty string.
+      "Unfunded" and "no funding rounds" are not news.
+    - A page that couldn't be opened says nothing about the company and
+      is not evidence. If Instagram or another site blocks the reader,
+      say so and leave the item undated. If the stated date cannot be
+      confirmed, use the date on the post or in the search result. If
+      only the month is certain, keep the month. Never guess.
     - A named outlet without a URL is not enough for a recent trigger.
     - If a signal has no source link, mark it [unverified].
     - If a signal has no date or as-of period, mark it

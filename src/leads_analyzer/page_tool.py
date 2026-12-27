@@ -131,7 +131,9 @@ class GuardedScrapeTool(ScrapeWebsiteTool):
         ) as page:
             if page.status_code >= 400:
                 # The words on an error page aren't the site's.
-                return f"This page couldn't be opened (error {page.status_code}). Use another source."
+                failed = f"This page couldn't be opened (error {page.status_code}). Use another source."
+                pages.fail_open(address, failed)
+                return failed
             kind = page.headers.get("Content-Type", "").partition(";")[0].strip().lower()
             for chunk in page.iter_content(64 * 1024):
                 body += chunk

@@ -14,12 +14,22 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlsplit
 
+from datetime import date
+
 from leads_analyzer.company_identity import company_name_tokens, lead_identity, mentions_lead_company, website_host
 from leads_analyzer.page_tool import GuardedScrapeTool
 from leads_analyzer.pages_read import PagesRead, pages
 from leads_analyzer.search_tool import GuardedSerperTool
+from leads_analyzer.signal_recency import classify_period, parse_as_of_period, utc_today
+from leads_analyzer.source_ownership import source_belongs
 
 logger = logging.getLogger(__name__)
+
+OPEN_FAILED_RE = re.compile(
+    r"this page couldn't be opened|this address is a file|use another source",
+    re.IGNORECASE,
+)
+GONE_REASONS = ("expired", "page wouldn't open", "not about them", "not found")
 
 MAX_ADVERT_PAGES = 10
 MAX_SITE_PAGES = 7
@@ -40,6 +50,35 @@ MAIN_PAGES = [
 ]
 
 
+def page_open_failed(text: str) -> tuple[bool, str]:
+    """Whether the reader returned an error instead of the page."""
+    raw = text or ""
+    if OPEN_FAILED_RE.search(raw):
+        return True, raw.strip()
+    return False, ""
+
+
+def own_search_summary(seen: PagesRead = pages) -> dict[str, Any]:
+    """Short structured record of the engine's own searches, for the run outputs."""
+    queries = []
+    for item in seen.search_log:
+        queries.append(
+            {
+                "query": item.get("query", ""),
+                "worked": bool(item.get("worked")),
+                "result_count": len(item.get("results") or []),
+                "results": list(item.get("results") or []),
+                "opened": list(item.get("opened") or []),
+                "failed_to_open": list(item.get("failed_to_open") or []),
+                "rejected": list(item.get("rejected") or []),
+            }
+        )
+    return {
+        "queries": queries,
+        "failed_opens": [{"url": url, "reason": reason} for url, reason in seen.failed_opens.items()],
+    }
+
+
 def read_by_code(lead: Any, seen: PagesRead = pages) -> list[str]:
     """Finds job adverts and reads the company's main pages. Returns what didn't work, in plain words."""
     problems: list[str] = []
@@ -51,18 +90,44 @@ def read_by_code(lead: Any, seen: PagesRead = pages) -> list[str]:
     failed = [query for query, worked in seen.searches if not worked]
     if failed and not problems:
         problems.append(f"{len(failed)} of {len(seen.searches)} web searches didn’t work, so some news may be missing.")
+    summary = own_search_summary(seen)
+    logger.info("Own searches: %s", summary)
+    for item in seen.search_log:
+        logger.info(
+            "Own search %r worked=%s results=%s opened=%s failed=%s rejected=%s",
+            item.get("query"),
+            item.get("worked"),
+            item.get("results"),
+            item.get("opened"),
+            item.get("failed_to_open"),
+            item.get("rejected"),
+        )
     return problems
 
 
-def _open(addresses: Iterable[str]) -> None:
+def _open(addresses: Iterable[str], seen: PagesRead = pages) -> dict[str, list]:
+    opened: list[str] = []
+    failed: list[dict[str, str]] = []
+
     def one(address: str) -> None:
         try:
-            GuardedScrapeTool()._run(website_url=address)
+            text = GuardedScrapeTool()._run(website_url=address)
         except Exception as exc:  # Many job sites turn away programs.
             logger.info("Couldn't open %s: %s", address, exc)
+            seen.fail_open(address, str(exc) or "page wouldn't open")
+            failed.append({"url": address, "reason": "page wouldn't open"})
+            return
+        broke, reason = page_open_failed(str(text or ""))
+        if broke:
+            seen.fail_open(address, reason)
+            failed.append({"url": address, "reason": "page wouldn't open"})
+            logger.info("Couldn't open %s: %s", address, reason)
+            return
+        opened.append(address)
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         list(pool.map(one, addresses))
+    return {"opened": opened, "failed_to_open": failed}
 
 
 def job_searches(lead: Any) -> list[str]:
@@ -97,7 +162,17 @@ def _read_adverts(lead: Any, seen: PagesRead) -> list[str]:
             # An advert's own address or title names the company. A list of jobs only mentions it.
             title = re.sub(r"[-_/]", " ", f"{urlsplit(address).path} {text[:90]}")
             named[address] = named.get(address, False) or mentions_lead_company(title, identity)
-    _open(sorted(named, key=lambda address: not named[address])[:MAX_ADVERT_PAGES])
+    chosen = sorted(named, key=lambda address: not named[address])[:MAX_ADVERT_PAGES]
+    opened = _open(chosen, seen)
+    rejected = []
+    for address, text in seen:
+        host = website_host(address)
+        if address.startswith("http") and host != home and address not in named and JOB_RESULT_RE.search(f"{address} {text}"):
+            rejected.append({"url": address, "reason": "not about them"})
+    if seen.search_log:
+        seen.search_log[-1]["opened"] = opened["opened"]
+        seen.search_log[-1]["failed_to_open"] = opened["failed_to_open"]
+        seen.search_log[-1]["rejected"] = rejected
     if worked and not any(worked):
         return ["The search for job adverts didn’t work, so open roles may be missing."]
     return []
@@ -111,7 +186,7 @@ def _read_site(lead: Any, seen: PagesRead) -> list[str]:
     front = website if website.startswith("http") else f"https://{website}"
     front = f"{urlsplit(front).scheme}://{urlsplit(front).netloc}/"
     if not seen.opened(front):
-        _open([front])
+        _open([front], seen)
     links = [
         (text, link)
         for _, _, outline in seen.site(website)
@@ -124,7 +199,7 @@ def _read_site(lead: Any, seen: PagesRead) -> list[str]:
         # The shortest address is the main page, not something inside it.
         for link in sorted(set(found), key=lambda link: (len(urlsplit(link).path), link))[:1]:
             wanted.setdefault(link)
-    _open([link for link in wanted if not seen.opened(link)][:MAX_SITE_PAGES])
+    _open([link for link in wanted if not seen.opened(link)][:MAX_SITE_PAGES], seen)
     if not readable_site(website, seen):
         return ["Their website couldn’t be opened, so nobody checked what’s on it."]
     return []
@@ -132,4 +207,145 @@ def _read_site(lead: Any, seen: PagesRead) -> list[str]:
 
 def readable_site(website: str, seen: PagesRead) -> bool:
     return any(len(text) >= MIN_PAGE_TEXT for _, text, _ in seen.site(website))
+
+
+def parse_recheck_links(lead: Any = None) -> list[dict[str, str]]:
+    """Links to reopen on a rerun. Accepts the lead payload, a list, or RECHECK_LINKS."""
+    import json
+    import os
+
+    raw = None
+    if isinstance(lead, dict):
+        raw = lead.get("recheck_links")
+    elif lead is not None:
+        raw = getattr(lead, "recheck_links", None)
+    if raw in (None, "", []):
+        env = os.environ.get("RECHECK_LINKS", "").strip()
+        if env:
+            try:
+                raw = json.loads(env)
+            except ValueError:
+                raw = [item.strip() for item in env.split(",") if item.strip()]
+    items: list[dict[str, str]] = []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = [raw]
+    for item in raw or []:
+        if isinstance(item, str) and item.strip():
+            items.append({"url": item.strip(), "claim": "", "saved_date": ""})
+        elif isinstance(item, dict) and str(item.get("url") or "").strip():
+            items.append(
+                {
+                    "url": str(item.get("url")).strip(),
+                    "claim": str(item.get("claim") or ""),
+                    "saved_date": str(item.get("saved_date") or item.get("date") or ""),
+                }
+            )
+    return items
+
+
+def _live_read(url: str, seen: PagesRead) -> str:
+    try:
+        text = GuardedScrapeTool()._run(website_url=url)
+    except Exception as exc:
+        seen.fail_open(url, str(exc) or "page wouldn't open")
+        return f"This page couldn't be opened. {exc}"
+    broke, reason = page_open_failed(str(text or ""))
+    if broke:
+        seen.fail_open(url, reason)
+    return str(text or "")
+
+
+def recheck_earlier_links(
+    links: list[Any],
+    lead: Any,
+    today: Any,
+    *,
+    pages: PagesRead = pages,
+    reader: Any = None,
+) -> dict[str, Any]:
+    """
+    Reopen earlier news links live. Keep an item only when the page still loads,
+    belongs to this company, and is still recent by the date on the page now.
+    A saved date is never reused.
+    """
+    as_of = utc_today(date.fromisoformat(str(today)[:10]) if today else None)
+    kept: list[dict[str, str]] = []
+    gone: list[dict[str, str]] = []
+    read = reader or (lambda url: _live_read(url, pages))
+    for item in parse_recheck_links({"recheck_links": links} if not isinstance(links, dict) else links):
+        url = item["url"]
+        text = str(read(url) or "")
+        broke, reason = page_open_failed(text)
+        failed = pages.open_failed(url)
+        if broke or failed:
+            status = "404" in f"{text} {failed} {reason}"
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "not found" if status else "page wouldn't open",
+                    "detail": reason or failed or text,
+                }
+            )
+            continue
+        if not text.strip():
+            gone.append({"url": url, "claim": item.get("claim", ""), "reason": "not found", "detail": "The page was empty."})
+            continue
+        owned, _, _ = source_belongs([url], lead, pages)
+        identity = lead_identity(lead)
+        about = mentions_lead_company(text, identity)
+        if not owned or not about:
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "not about them",
+                    "detail": "The page that loaded is not about this company.",
+                }
+            )
+            continue
+        span = parse_as_of_period(text)
+        if not span:
+            recovered = pages.recovered_day([url], as_of)
+            month = None if recovered else pages.recovered_month([url], as_of)
+            if recovered:
+                span = (recovered, recovered)
+            elif month:
+                span = (month, month.replace(day=28))
+        if not span:
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "expired",
+                    "detail": "The page no longer shows a date, so the earlier news cannot be kept.",
+                }
+            )
+            continue
+        status = classify_period(span, as_of)
+        if status != "recent":
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "expired",
+                    "detail": f"The page now dates this {span[0].isoformat()}, which is not within 12 months.",
+                }
+            )
+            continue
+        confirmed = span[0].isoformat() if span[0] == span[1] else f"{span[0].isoformat()} to {span[1].isoformat()}"
+        kept.append(
+            {
+                "url": url,
+                "claim": item.get("claim", ""),
+                "confirmed_date": span[0].isoformat() if span[0] == span[1] else confirmed,
+                "status": "kept",
+            }
+        )
+    result = {"kept": kept, "gone": gone}
+    logger.info("Rechecked earlier links: %s", result)
+    return result
 
