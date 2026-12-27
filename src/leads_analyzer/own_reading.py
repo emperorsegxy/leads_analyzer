@@ -382,7 +382,10 @@ def page_supports_claim(claim: str, page: str) -> bool:
     if not wanted and not figures:
         return bool((claim or "").strip()) and normalize_text(claim) in haystack
     hits = {token for token in wanted if token in haystack.split() or token in haystack}
-    return bool(hits) and (len(hits) >= min(2, len(wanted)) or bool(figures and hits))
+    if figures and not wanted:
+        return True
+    # Every distinctive word in the claim has to be on the page, including the action.
+    return bool(wanted) and hits == wanted
 
 
 def story_span(text: str, claim: str, today: date) -> tuple[date, date] | None:
@@ -440,14 +443,30 @@ def _claim_passage(text: str, claim: str) -> str:
     tokens = distinctive_tokens(claim)
     if not tokens:
         return text
-    sentences = [item.strip() for item in re.split(r"(?<=[.?!])\s+|\n+", text or "") if item.strip()]
+    sentences = [item.strip() for item in re.split(r"(?<=[.?!])\s+|\n+| / ", text or "") if item.strip()]
     hits = [sentence for sentence in sentences if tokens & set(normalize_text(sentence).split())]
     if not hits:
         return ""
-    # Include the neighbouring sentence so "Published 3 May 2023" can date the story.
     found = []
     for index, sentence in enumerate(sentences):
-        if sentence in hits:
-            found.extend(sentences[max(0, index - 1) : index + 2])
+        if sentence not in hits or _related_line(sentence):
+            continue
+        found.append(sentence)
+        nxt = sentences[index + 1] if index + 1 < len(sentences) else ""
+        # A date or published line can date this story. A related story cannot.
+        if nxt and not _related_line(nxt) and (
+            re.search(r"\b(?:published|posted|dated)\b", nxt, re.IGNORECASE) or _date_only(nxt)
+        ):
+            found.append(nxt)
     return " ".join(dict.fromkeys(found))
+
+
+def _related_line(sentence: str) -> bool:
+    return bool(re.match(r"^\W*(?:related|other stories|more from|see also)\b", sentence or "", re.IGNORECASE))
+
+
+def _date_only(sentence: str) -> bool:
+    plain = re.sub(r"[^\w\s]", " ", sentence or "")
+    plain = re.sub(r"\s+", " ", plain).strip()
+    return bool(plain) and bool(parse_as_of_period(sentence)) and len(plain.split()) <= 4
 
