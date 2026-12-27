@@ -145,6 +145,7 @@ criteria_check_task:
     Fail: vague, industry-generic problem language.
 
     5. URGENT
+    TIMING: {timing_rule}
     Urgency means a credible, sourced reason this matters now: a current
     expansion, launch, hiring wave, market window, or compounding stage
     problem named on a sourced line in the research report or recent
@@ -308,6 +309,7 @@ validation_verdict_task:
     as current. Judge that against {today} and the signal dates, not
     only against research wording that may itself have called old news
     recent. URGENT fails if the only timing hook is stale or undated.
+    {timing_rule}
 
     OVERALL PASS RULE
     Blocking criteria: grounded, brief, on_business, specific, urgent, style.

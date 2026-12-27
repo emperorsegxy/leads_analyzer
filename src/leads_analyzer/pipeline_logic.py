@@ -46,6 +46,66 @@ SOFT_EMAIL_CRITERIA = (
 ALL_EMAIL_CRITERIA = BLOCKING_EMAIL_CRITERIA + SOFT_EMAIL_CRITERIA
 
 
+# What the timing check says when there was nothing to find. It isn't a pass, but it
+# isn't the writer's fault either, so it doesn't use up a rewrite.
+NO_REASON = "none"
+NO_DATED_REASON = "No dated reason found."
+TIMING_RULES = {
+    True: (
+        "Research found dated, sourced news. A reason to write now must come from a line with a "
+        "recent date and a link. A guess about what may happen next is not a reason, however it is "
+        "worded: \"if the blog carries on into January\" or \"their apparent activity\" fails."
+    ),
+    False: (
+        "NO DATED REASON. Research found no recent, dated news about this company. The email must "
+        "not say or hint at why now is a good time, and must not guess at what may happen next. "
+        "It makes its case on the problem alone. This comes before any other instruction about "
+        "urgency or timing. Asking for a call in a named month is fine. For the URGENT check: pass "
+        "an email that gives no reason for writing now, and fail one that invents or guesses one."
+    ),
+}
+
+
+def settle_timing(validation: Any, dated_reason: bool) -> Any:
+    """
+    With no dated news there is no honest way to pass the timing check. An email that leaves
+    timing out is marked as having no reason, for a person to see. An invented one still fails.
+    """
+    check = validation.urgent
+    verdict = criterion_verdict(check)
+    if dated_reason:
+        # Only this function decides there was no reason, not the model.
+        fixed = {"verdict": "fail"} if verdict not in {"pass", "fail"} else {}
+    else:
+        fixed = {} if verdict == "fail" else {"verdict": NO_REASON, "score": 0, "evidence": NO_DATED_REASON, "feedback": ""}
+    return validation.model_copy(update={"urgent": check.model_copy(update=fixed)}) if fixed else validation
+
+
+LABEL_RE = re.compile(
+    r"\s*(?:[—–:|-]+\s*[\[(*]*|[\[(*]+)(?i:recommended|preferred|top pick)[\])*]*\s*$|\s+(?:RECOMMENDED|PREFERRED)\s*$"
+)
+OPTION_RE = re.compile(r"^\W*(?:(?:option\s+)?[A-C1-3][.):]\s+|subject(?: line)?\s*:\s*|[\[(](?:recommended|preferred)[\])]\s*)", re.IGNORECASE)
+BODY_LABEL_RE = re.compile(
+    r"^\W*(?:email body|subject line options?|word count(?:\s*:.*)?|verdict\s*:.*|recommended(?: hook)?|final email|subject\s*:.*)\W*$",
+    re.IGNORECASE,
+)
+
+
+def clean_subject(subject: str) -> str:
+    """The title alone, without labels such as "— RECOMMENDED" that the agents add for each other."""
+    text = subject.strip()
+    while (bare := LABEL_RE.sub("", OPTION_RE.sub("", text)).strip().strip("*").strip()) and bare != text:
+        text = bare
+    if len(text) > 2 and text[0] + text[-1] in {'""', "“”", "''"}:
+        text = text[1:-1].strip()
+    return text
+
+
+def clean_body(body: str) -> str:
+    """The email without headings the agents write around it, such as "EMAIL BODY" or a word count."""
+    return "\n".join(line for line in body.splitlines() if not BODY_LABEL_RE.match(line)).strip()
+
+
 GREETING_RE = re.compile(
     r"^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b.{0,40}[,!:]?$",
     re.IGNORECASE,
@@ -97,7 +157,7 @@ def limit_disputed_contact(score: Any, title_check: str) -> Any:
     limited = access.model_copy(
         update={
             "score": DISPUTED_CONTACT_LIMIT,
-            "rationale": f"{access.rationale} Held at {DISPUTED_CONTACT_LIMIT} because research names someone else in this role.",
+            "rationale": f"{access.rationale} Held at {DISPUTED_CONTACT_LIMIT} because research disagrees about who holds this role.",
         }
     )
     return score.model_copy(update={"decision_maker_access": limited})
@@ -229,10 +289,12 @@ def settle_verdict(validation: Any, passed: bool) -> Any:
 def email_passes(validation: Any) -> bool:
     """
     Pass when every blocking criterion passes and at least two of the three
-    softer tone criteria pass. Subjective tone alone should not burn the loop.
+    softer tone criteria pass. Subjective tone alone should not burn the loop, and
+    neither should timing when research found nothing to base it on.
     """
     blocking_ok = all(
-        criterion_verdict(_criterion(validation, name)) == "pass"
+        (verdict := criterion_verdict(_criterion(validation, name))) == "pass"
+        or (name == "urgent" and verdict == NO_REASON)
         for name in BLOCKING_EMAIL_CRITERIA
     )
     soft_passes = sum(

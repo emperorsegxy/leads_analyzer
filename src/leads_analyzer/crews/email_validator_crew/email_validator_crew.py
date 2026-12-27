@@ -7,7 +7,7 @@ from leads_analyzer.pipeline_logic import MAX_EMAIL_ITERATIONS, email_passes
 
 
 class CriteriaCheck(BaseModel):
-    verdict: str   # "pass" or "fail"
+    verdict: str   # "pass" or "fail". The flow sets "none" on urgent when there was no dated news
     score: int     # 1-10
     evidence: str
     feedback: str  # empty string if passed

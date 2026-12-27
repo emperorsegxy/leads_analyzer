@@ -607,7 +607,6 @@ def test_products_under_a_heading_with_the_word_revenue_are_kept():
     "line",
     [
         "LinkedIn shows 51-200 staff [as-of: 2026-12-26] [source: https://network.example/harbour]",
-        "No active job postings could be found [date: 2026-12-26] [source: https://harbourhomes.example]",
         "New website relaunched [date: 2026-12-26]",
         "The story page describes 13 communities [date: 2026-12-26] [source: https://harbourhomes.example/about]",
     ],

@@ -40,6 +40,9 @@ hook_research_task:
     2023 expansion plan as if it were happening now. If you mention a
     historical event, date it explicitly and do not frame it as current.
 
+    TIMING
+    {timing_rule}
+
     TOPICS TO LEAVE OUT
     Earlier analysis decided not to raise these with {contact_name},
     because we have no service for them:
@@ -78,7 +81,7 @@ hook_research_task:
     specific hook, say so clearly rather than producing a weak one.
   expected_output: >
     Three hook candidates in ranked order:
-    1. [RECOMMENDED] Hook text (1-2 sentences max)
+    1. Hook text (1-2 sentences max)
        Source: what signal this is based on
        Link to pitch: "Because [hook], [lead pain] matters more right now."
        Why it lands: one sentence
@@ -158,6 +161,9 @@ email_draft_task:
     or undated, drop it rather than writing "as you expand" or "your
     recent raise" about an old event.
 
+    TIMING
+    {timing_rule}
+
     INFERRED FRAMING EXAMPLES:
     ✗ Asserting: "Your teams manage separate supplier contracts per market
       with no shared integration layer."
@@ -196,7 +202,8 @@ email_draft_task:
       names what physically breaks or what they lose, not the category of
       the problem.
 
-    - Include an urgency signal — why is this worth addressing NOW
+    - Include an urgency signal, unless TIMING above says there is no
+      dated reason — why is this worth addressing NOW
       versus six months from now? Root it in the lead pain itself: a
       sourced, recent event that makes {lead_pain} more costly, or the
       way that problem compounds the longer it is left. Do NOT say
@@ -252,7 +259,9 @@ email_draft_task:
     SUBJECT LINE OPTIONS
     A. [subject]
     B. [subject]
-    C. [subject — RECOMMENDED] — one-line reason for recommending this
+    C. [subject]
+    Preferred: the letter — one-line reason. Keep the subject lines
+    themselves free of labels.
 
     EMAIL BODY
     [The full email, {min_words}–{max_words} words, no bullets, one ask at the close]
@@ -347,6 +356,7 @@ email_review_task:
     context: their current expansion, a market window, a stage of
     growth where this problem compounds faster. If there is no urgency
     signal → add one or flag as a weakness.
+    TIMING comes first: {timing_rule}
 
     FOCUS CHECK
     Does the email make exactly one point and end with exactly one ask?

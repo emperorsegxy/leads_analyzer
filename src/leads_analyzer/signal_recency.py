@@ -42,6 +42,18 @@ FOUNDED_BACKGROUND_RE = re.compile(
     re.IGNORECASE,
 )
 TABLE_ROW_RE = re.compile(r"^\s*\|.+\|\s*$")
+# "No reputation trigger observed", "None found". Looking and finding nothing isn't news.
+FOUND_NOTHING_RE = re.compile(
+    r"^\W*(?:there (?:is|are|was|were|has been|have been) )?(?:"
+    r"(?:none|nothing)\b"
+    r"|(?:no|zero|lack of|absence of)\b(?!\.? ?\d| longer\b| one\b)[^.;]*?\b(?:observed|found|identified|detected|"
+    r"reported|surfaced|seen|located|visible|evident|confirmed|announced|disclosed|recorded|available|returned|noted)\b"
+    r"|no (?:clear |confirmed |credible |current |dated |new |public |recent |verified )*(?:\w+ ){0,2}?"
+    r"(?:evidence|signs?|indications?|signals?|triggers?|news|mentions?|records?|coverage|announcements?|updates?)\b"
+    r"|(?:could not|couldn['’]t|unable to|did not|didn['’]t) (?:find|identify|locate|confirm|verify|see)\b"
+    r"|not found\b)",
+    re.IGNORECASE,
+)
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+", re.IGNORECASE)
 HEADING_RE = re.compile(r"^#{1,6}\s+")
 QUALITY_HEADING = "## Research Quality Checks"
@@ -425,8 +437,23 @@ def looks_like_inference_signal(text: str) -> bool:
     return bool(INFERENCE_TAG_RE.search(text or ""))
 
 
+def says_nothing_was_found(text: str) -> bool:
+    return bool(FOUND_NOTHING_RE.match(re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", text or "")))
+
+
+def drop_empty_findings(signals: str) -> str:
+    """Leaves out "no crisis observed", so it can't be dated, counted or used as a reason to write."""
+    items = split_signal_items(signals)
+    kept = [item for item in items if not says_nothing_was_found(item)]
+    if len(kept) == len(items):
+        return signals
+    return "\n".join(f"- {item}" for item in kept)
+
+
 def looks_like_non_signal_line(text: str) -> bool:
     raw = text or ""
+    if says_nothing_was_found(raw):
+        return True
     if looks_like_report_metadata(raw):
         return True
     if looks_like_inference_signal(raw):
@@ -883,6 +910,26 @@ def collect_gate_facts(
     for item in iter_claim_lines(extra_context) or split_signal_items(extra_context):
         _add(item, dated_only=True)
     return facts
+
+
+def has_dated_reason(recent_signals: str, report: str = "", today: date | str | None = None, lead: Any = None) -> bool:
+    """Whether research found any news about this company with a recent date and a link to it."""
+
+    def dated(fact: ClassifiedSignal) -> bool:
+        # "In 2026" isn't close enough to say why now.
+        return (
+            fact.status == "recent"
+            and fact.span is not None
+            and (fact.span[1] - fact.span[0]).days <= 92
+            and line_has_source_link(fact.text)
+            and "[unverified" not in fact.text.lower()
+        )
+
+    # The report also dates plain facts, such as a staff count, which aren't news.
+    return any(map(dated, collect_gate_facts(recent_signals, "", "", today, lead=lead))) or any(
+        dated(fact) and looks_like_event_line(_claim_text(fact.text))
+        for fact in collect_gate_facts("", report, "", today, lead=lead)
+    )
 
 
 def email_recency_issues(
