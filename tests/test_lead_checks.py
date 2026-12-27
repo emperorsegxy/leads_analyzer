@@ -225,7 +225,7 @@ def test_the_day_a_page_was_read_isnt_the_day_of_its_news():
         ]
     )
     text = report(CLAIMED) + f"\n## Recent Signals\n- Overseas sales [dated 25 Dec 2026; source: {SITE}/abroad]\n"
-    found = review_research(text, lead=LEAD, recent_signals=signals, today="2026-12-25", pages=read((SITE, "x")))
+    found = review_research(text, lead=LEAD, recent_signals=signals, today="2026-12-25", pages=read((f"{SITE}/news", "Dec 8, 2026 New estate")))
     abroad, launch = found.recent_signals.splitlines()
     assert "[undated: not confirmed recent]" in abroad and "2026-12-25" not in abroad
     assert "[recent: dated 2026-12-08" in launch
@@ -636,12 +636,13 @@ def test_a_fuller_general_manager_title_isnt_a_conflict():
 SITE_LIVE = "- New website launched [date: 2026-12-12] [source: https://network.example/harbour]"
 
 
-@pytest.mark.parametrize(("age", "tagged"), [("2w", False), ("2 weeks ago", False), ("5mo", True), ("", True)])
-def test_the_companys_own_launch_post_counts(age, tagged):
+@pytest.mark.parametrize(("age", "undated"), [("2w", False), ("2 weeks ago", False), ("5mo", True), ("", True)])
+def test_the_companys_own_launch_post_counts(age, undated):
     post = f"Harbour Homes, Nigeria {age} Report this post. Our new website is officially LIVE!"
     found, _ = signals_kept(SITE_LIVE, ("https://network.example/harbour", post))
     assert "New website launched" in found.recent_signals
-    assert (ARTICLE_DATE in found.recent_signals) is tagged
+    # The page doesn't show 12 December, so it can't be the date.
+    assert ("[undated: not confirmed recent]" in found.recent_signals) is undated
 
 
 def test_a_neighbouring_posts_age_isnt_used():
