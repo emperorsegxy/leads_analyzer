@@ -170,6 +170,24 @@ def fake_crews(monkeypatch):
     return install
 
 
+def test_the_code_fails_a_wrong_date_the_checker_passed(fake_crews, tmp_path, monkeypatch):
+    monkeypatch.setattr("leads_analyzer.flows.leads_flow.read_by_code", lambda lead, seen: ["A search didn’t work."])
+    monkeypatch.setattr(
+        "leads_analyzer.flows.leads_flow.clean_body",
+        lambda body: "Hi Priya,\n\nYour advert of 4 December 2020 for a nurse caught my eye.\n\nBest,\nTobi Ade",
+    )
+    fake_crews()
+    events = []
+    state = run_lead(LEAD, workspace=tmp_path, on_event=events.append)
+    check = next(e.data for e in events if e.step == "check" and e.state == "finished")
+    assert not check["passed"] and check["grounded"]["verdict"] == "fail" and check["grounded"]["score"] == 3
+    assert "4 december 2020" in check["rewrite_direction"] and not state.email_passed
+
+    research = next(e.data for e in events if e.step == "research" and e.state == "finished")
+    assert research["search_problems"] == ["A search didn’t work."]
+    assert "## What Their Website Shows" in research["report"]
+
+
 def _outline(events):
     return [(e.step, e.state, e.attempt) for e in events if e.state not in ("agent_done", "traced")]
 

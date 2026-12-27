@@ -164,6 +164,19 @@ email_draft_task:
     TIMING
     {timing_rule}
 
+    THEIR WEBSITE
+    The report's "What Their Website Shows" section lists what their own
+    pages have. Before you say or hint that something is missing, hard to
+    find or less visible on their site, check that section. If it's there,
+    say so first, then say what could be better about it ("your homepage
+    has testimonials, but none sit beside the finished rooms"). If the
+    section says the site couldn't be opened, say nothing about what is
+    missing from it.
+
+    DATES
+    Only use a date that a research line about the same thing gives. The
+    code checks every date and fails the email for a wrong one.
+
     INFERRED FRAMING EXAMPLES:
     ✗ Asserting: "Your teams manage separate supplier contracts per market
       with no shared integration layer."

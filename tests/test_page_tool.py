@@ -18,6 +18,8 @@ PAGES = {
         "text/html",
         b'<script type="application/ld+json">{"@type":"JobPosting","datePosted":"2026-11-10"}</script><h1>Sales</h1>',
     ),
+    "/hotjobs/7": ("text/html", b"<h1>Door Installer</h1> Posted on Wed 09th Oct, 2019 <p>Posted: 09 Oct 2019</p>"),
+    "/blog/7": ("text/html", b"<h1>New showroom</h1> Posted on 14 May 2026. It opened on 12 May 2026."),
     "/untyped": ("", HTML.encode()),
     "/pdf": ("application/pdf", b"%PDF-1.4 " + b"x" * 5_000_000),
     "/hidden-pdf": ("text/html", b"%PDF-1.4 " + b"x" * 5_000_000),
@@ -31,8 +33,8 @@ PAGES = {
 def site():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            kind, body = PAGES[self.path]
-            self.send_response(200)
+            kind, body = PAGES.get(self.path, ("text/html", b"<h1>Access denied</h1>"))
+            self.send_response(200 if self.path in PAGES else 403)
             if kind:
                 self.send_header("Content-Type", kind)
             self.end_headers()
@@ -89,6 +91,20 @@ def test_addresses_are_still_checked():
 
 def test_agents_know_it_by_the_same_name():
     assert GuardedScrapeTool().name == "Read website content"
+
+
+def test_a_date_only_in_a_job_pages_text_counts_as_the_adverts(read, site):
+    page_tool.pages.clear()
+    read("/hotjobs/7")
+    assert page_tool.pages.posted(f"{site}/hotjobs/7") == date(2019, 10, 9)
+    read("/blog/7")  # When a post was written isn't when the thing in it happened.
+    assert page_tool.pages.posted(f"{site}/blog/7") is None
+
+
+def test_an_error_page_isnt_read_as_the_site(read, site):
+    page_tool.pages.clear()
+    assert "couldn't be opened (error 403)" in read("/closed")
+    assert not page_tool.pages.opened(f"{site}/closed")
 
 
 def test_an_adverts_hidden_date_reaches_the_agents_and_the_checks(read):

@@ -19,6 +19,7 @@ from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
     ServiceMatchingCrew,
     ServiceRecommendation,
 )
+from leads_analyzer.email_dates import email_date_issues
 from leads_analyzer.email_trace import collect_evidence, email_line_texts, numbered, resolve
 from leads_analyzer.env import load_env, missing_runtime_keys, resolve_sender
 from leads_analyzer.events import EventHandler, Step, StepEvent
@@ -30,6 +31,7 @@ from leads_analyzer.evidence import (
     text_reuses_excluded_claim,
 )
 from leads_analyzer.lead_pain import align, merge_repeated_pains, rank_pains
+from leads_analyzer.own_reading import read_by_code
 from leads_analyzer.paths import (
     archive_run_outputs,
     build_run_meta,
@@ -49,6 +51,7 @@ from leads_analyzer.pipeline_logic import (
     email_quality_key,
     extract_research_corpus,
     extract_research_report,
+    fail_grounded,
     format_cost_summary,
     format_pain_lines,
     is_qualified,
@@ -62,10 +65,12 @@ from leads_analyzer.pipeline_logic import (
 )
 from leads_analyzer.pages_read import pages
 from leads_analyzer.research_quality import contact_title_check_notes, review_research
+from leads_analyzer.site_facts import absence_issues, add_site_section
 from leads_analyzer.signal_recency import (
     apply_email_recency_gate,
     email_recency_issues,
     has_dated_reason,
+    parse_iso_date,
     today_iso,
 )
 
@@ -132,6 +137,8 @@ class LeadsFlowState(BaseModel):
     citation_notes: str = ""
     fact_conflicts: str = ""
     recency_notes: str = ""
+    # Searches or pages that didn't work, for a person to know what may be missing.
+    search_problems: list[str] = Field(default_factory=list)
     contact_title_check: str = ""
     reviewer_warnings: list[str] = Field(default_factory=list)
 
@@ -362,6 +369,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             "industry": self.state.industry,
             "notes": self.state.notes,
         }
+        print("      Reading job adverts and their website...")
+        problems = read_by_code(lead, pages)
+        for problem in problems:
+            print(f"      {problem}")
         quality = review_research(
             report=report,
             recent_signals=signals,
@@ -370,9 +381,11 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             research_corpus=corpus,
             pages=pages,
         )
+        quality.report = add_site_section(quality.report, lead, pages)
         self._use_research(
             {
                 "report": quality.report,
+                "search_problems": problems,
                 "recent_signals": quality.recent_signals,
                 "citation_notes": quality.citation_notes,
                 "fact_conflicts": quality.fact_conflicts,
@@ -397,6 +410,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             fact_conflicts=self.state.fact_conflicts,
             recency_notes=self.state.recency_notes,
             contact_title_check=self.state.contact_title_check,
+            search_problems=self.state.search_problems,
         )
 
     def _use_research(self, data: Mapping[str, Any]) -> None:
@@ -406,6 +420,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         self.state.fact_conflicts = data["fact_conflicts"]
         self.state.recency_notes = data["recency_notes"]
         self.state.contact_title_check = data["contact_title_check"]
+        self.state.search_problems = list(data.get("search_problems") or [])  # Older runs don't have it.
         (output_dir() / "research_report.md").write_text(data["report"], encoding="utf-8")
 
     @listen(research_lead)
@@ -796,6 +811,16 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             if recency_issues:
                 validation = apply_email_recency_gate(validation, recency_issues)
                 print("         Recency check failed: old or undated news presented as current.")
+
+            whole = f"{email.subject_line}\n{email.body}"
+            wrong = email_date_issues(
+                whole, self.state.recent_signals, self.state.research_report,
+                parse_iso_date(self.state.today), self.state.company_name,
+            )
+            wrong += absence_issues(whole, self.state.research_report)
+            if wrong:
+                validation = fail_grounded(validation, wrong)
+                print("         The code found a wrong date or a claim their website contradicts.")
 
             title_notes = contact_title_check_notes(
                 {
