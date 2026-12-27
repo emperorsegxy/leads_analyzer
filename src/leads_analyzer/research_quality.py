@@ -26,7 +26,9 @@ from leads_analyzer.company_identity import (
     line_is_not_this_company,
     mentions_lead_company,
 )
+from leads_analyzer.event_details import event_date_on_page, post_date_on_page
 from leads_analyzer.pages_read import JOB_ADDRESS_RE, PagesRead
+from leads_analyzer.source_ownership import OWNED_RE, owned_tag, source_belongs
 from leads_analyzer.signal_recency import (
     AS_OF_TAG_RE,
     DATE_TAG_RE,
@@ -2465,6 +2467,26 @@ def drop_viewing_months(text: str, today: date, pages: PagesRead | None) -> str:
     return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
 
 
+def keep_event_dates(text: str, today: date, pages: PagesRead | None) -> str:
+    """Keep the day of the event when a later post writes about it."""
+    if not pages:
+        return text
+    fixed = []
+    for line in (text or "").splitlines():
+        links = extract_urls(line)
+        span = parse_as_of_period(line) if _looks_like_claim(line) else None
+        if not links or not span or span[0] != span[1] or not looks_like_event_line(line):
+            fixed.append(line)
+            continue
+        page = " ".join(pages.text_at(links))
+        event_day = event_date_on_page(page, today)
+        posted = post_date_on_page(page, today)
+        if event_day and posted and span[0] == posted and event_day != posted:
+            line = _swap_day(line, posted, event_day)
+        fixed.append(line)
+    return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
+
+
 def use_page_days(texts: Iterable[str], today: date, pages: PagesRead | None) -> list[str]:
     """
     An exact day has to be on the page it came from. When a job page gives another day for its
@@ -2620,16 +2642,15 @@ def mark_same_named_company(
         if HEADING_RE.match(line):
             title = HEADING_RE.sub("", line).lower()
             in_signals = every_line or "signal" in title
-        news = in_signals or (looks_like_event_line(line) and parse_as_of_period(line))
+        news = in_signals or looks_like_event_line(line) or (looks_like_event_line(line) and parse_as_of_period(line))
         links = extract_urls(line)
-        if (
-            news
-            and links
-            and _looks_like_claim(line)
-            and UNCONFIRMED_COMPANY not in line
-            and not pages.fit_lead(re.sub(r"\[[^\]]*\]", " ", line), links, lead, report)
-        ):
-            line = _append_tag(line, UNCONFIRMED_COMPANY)
+        if news and links and _looks_like_claim(line) and UNCONFIRMED_COMPANY not in line:
+            owned, rule, page = source_belongs(links, lead, pages)
+            # Ownership uses only the source. The older same-name check still runs after that.
+            if not owned or not pages.fit_lead(re.sub(r"\[[^\]]*\]", " ", line), links, lead, report):
+                line = _append_tag(line, UNCONFIRMED_COMPANY)
+            elif rule and page and not OWNED_RE.search(line):
+                line = _append_tag(line, owned_tag(rule, page))
         fixed.append(line)
     return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
 
@@ -2872,7 +2893,12 @@ def job_adverts(pages: PagesRead | None, lead: Any, report: str = "") -> list[tu
     # An advert's own page beats what a search engine says about it.
     own: dict[str, tuple[str, str, str]] = {}
     for item in pages.adverts:
-        fits = re.search(rf"\b{name}\b", item.company, re.IGNORECASE) and pages.fit_lead(item.role, [item.link], lead, report)
+        owned, _, _ = source_belongs([item.link], lead, pages, advert_company=item.company)
+        fits = (
+            re.search(rf"\b{name}\b", item.company, re.IGNORECASE)
+            and owned
+            and pages.fit_lead(item.role, [item.link], lead, report)
+        )
         day = item.posted.isoformat() if item.posted else ""
         if fits and day >= own.get(_role_key(item.role), ("", "", ""))[1]:
             own[_role_key(item.role)] = (item.role, day, item.link)
@@ -2896,6 +2922,7 @@ def job_adverts(pages: PagesRead | None, lead: Any, report: str = "") -> list[tu
                 not JOB_PAGE_RE.search(f"{address} {near}")
                 or not set(words) & JOB_WORDS
                 or set(words) & {"job", "jobs", "vacancies", "recruitment", "careers"}
+                or not source_belongs([address], lead, pages)[0]
                 or not pages.fit_lead(role, [address], lead, report)
             ):
                 continue
@@ -3147,7 +3174,20 @@ def review_research(
         cleaned = add_founding_year(cleaned, pages, lead)
         cleaned = check_fact_sources(cleaned, pages, lead)
     cleaned, recent_signals = use_page_days([cleaned, recent_signals], as_of, pages)
+    cleaned, recent_signals = (keep_event_dates(text, as_of, pages) for text in (cleaned, recent_signals))
     cleaned, recent_signals = (settle_job_dates(text, as_of, pages) for text in (cleaned, recent_signals))
+    cleaned = mark_same_named_company(cleaned, lead, pages, cleaned)
+    recent_signals = mark_same_named_company(recent_signals, lead, pages, cleaned, every_line=True)
+    if lead is not None:
+        doubts = [line for line in cleaned.splitlines() if UNCONFIRMED_COMPANY in line] + [
+            line for line in recent_signals.splitlines() if UNCONFIRMED_COMPANY in line
+        ]
+        cleaned = leave_out_repeats(cleaned, doubts, lead)
+        recent_signals = leave_out_repeats(recent_signals, doubts, lead)
+    recent_signals = "\n".join(line for line in recent_signals.splitlines() if UNCONFIRMED_COMPANY not in line)
+    doubtful = [line for line in cleaned.splitlines() if UNCONFIRMED_COMPANY in line] + [
+        line for line in recent_signals.splitlines() if UNCONFIRMED_COMPANY in line
+    ] + doubtful
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)
     cleaned = strip_false_unverified_labels(cleaned)

@@ -1,5 +1,7 @@
 """What went wrong in the first two leads run on the live site, on 27 December 2026. Names are invented."""
 
+import re
+
 import pytest
 
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import (
@@ -84,7 +86,8 @@ CADENCE = "Content/marketing cadence is already running"
 )
 def test_a_blog_last_updated_in_april_isnt_december_news(written):
     found = research(written, "", (f"{SITE}/blog/", BLOG))
-    assert found.recent_signals.strip().lstrip("- ") == f"{CADENCE} [source: {SITE}/blog/] [undated: not confirmed recent]"
+    kept = re.sub(r"\s*\[owned:[^\]]+\]", "", found.recent_signals).strip().lstrip("- ")
+    assert kept == f"{CADENCE} [source: {SITE}/blog/] [undated: not confirmed recent]"
     assert "recent=0" in found.recency_notes
     assert not has_dated_reason(found.recent_signals, found.report, TODAY, LEAD)
 
@@ -107,7 +110,8 @@ def test_an_earlier_month_is_left_alone():
 def test_the_report_loses_the_same_false_month():
     text = report(more=f"## Service-Relevant Signals\n- {CADENCE} [as-of: 2026-12] [source: {SITE}/blog/]")
     found = research("", text, (f"{SITE}/blog/", BLOG))
-    assert f"{CADENCE} [source: {SITE}/blog/] [undated: not confirmed recent]" in found.report
+    report_text = re.sub(r"\s*\[owned:[^\]]+\]", "", found.report)
+    assert f"{CADENCE} [source: {SITE}/blog/] [undated: not confirmed recent]" in report_text
     assert "[recent" not in found.report
 
 

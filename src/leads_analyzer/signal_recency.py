@@ -829,6 +829,7 @@ def _iter_report_recency_lines(report: str) -> list[str]:
     in_gaps = False
     in_sources = False
     in_conflicts = False
+    in_website = False
     for raw in (report or "").splitlines():
         stripped = raw.strip()
         if stripped == QUALITY_HEADING or stripped.startswith(QUALITY_HEADING):
@@ -841,8 +842,9 @@ def _iter_report_recency_lines(report: str) -> list[str]:
             in_gaps = "research gap" in title
             in_sources = title == "sources" or title.endswith(" sources")
             in_conflicts = "conflict" in title
+            in_website = "what their website shows" in title
             continue
-        if in_gaps or in_sources or in_conflicts or not stripped or stripped in {"---", "***"}:
+        if in_gaps or in_sources or in_conflicts or in_website or not stripped or stripped in {"---", "***"}:
             continue
         if looks_like_report_metadata(stripped):
             continue
