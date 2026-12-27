@@ -109,6 +109,12 @@ criteria_check_task:
     when the email dates the event and does not frame it as happening
     now.
 
+    MISSING FROM THEIR SITE:
+    If the email says or hints that something is missing, hard to find or
+    less visible on their website, compare it with "What Their Website
+    Shows" in the report. If the site has it and the email doesn't say so,
+    GROUNDED fails, however softly it is worded.
+
     Pass: every bare assertion traces to a sourced public signal, every
     unverified or inferred claim is framed as a hypothesis or question,
     no disputed figure is stated as settled, no stale or undated event

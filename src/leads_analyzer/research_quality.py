@@ -24,6 +24,7 @@ from leads_analyzer.company_identity import (
     company_name_tokens,
     lead_identity,
     line_is_not_this_company,
+    mentions_lead_company,
 )
 from leads_analyzer.pages_read import PagesRead
 from leads_analyzer.signal_recency import (
@@ -2334,6 +2335,11 @@ def drop_viewing_dates(text: str, today: date, pages: PagesRead | None = None) -
         if today not in map(_day, re.findall(_DAY, line, re.IGNORECASE)):
             fixed.append(line)
             continue
+        # A job page's own date shows when the advert really went up, which can be years ago.
+        given = [day for url in extract_urls(line) if pages and (day := pages.posted(url))]
+        if given and all(abs((today - day).days) > 1 for day in given):
+            fixed.append(_swap_day(line, today, max(given)))
+            continue
         if pages and pages.show_day(today, extract_urls(line)):
             fixed.append(line)
             continue
@@ -2754,11 +2760,23 @@ _ROLE = r"[A-Z][\w./'-]*(?:(?:\s+|\s*[,&/]\s*)(?:and|of|to|&|[A-Z][\w./'-]*)){0,
 MAX_ADVERTS = 8
 
 
+def _role_key(role: str) -> str:
+    """"Sales Executive (Hybrid)" and "Sales Executive" are the same role."""
+    return _normalize_text(re.sub(r"\([^)]*\)", " ", role)) or _normalize_text(role)
+
+
 def job_adverts(pages: PagesRead | None, lead: Any, report: str = "") -> list[tuple[str, str, str]]:
     """The roles this company advertised in the pages that were read: the role, its date if shown, and the link."""
     name = r"\W+".join(map(re.escape, company_name_tokens(lead_identity(lead)["company_name"])))
     if not pages or not name:
         return []
+    # An advert's own page beats what a search engine says about it.
+    own: dict[str, tuple[str, str, str]] = {}
+    for item in pages.adverts:
+        fits = re.search(rf"\b{name}\b", item.company, re.IGNORECASE) and pages.fit_lead(item.role, [item.link], lead, report)
+        day = item.posted.isoformat() if item.posted else ""
+        if fits and day >= own.get(_role_key(item.role), ("", "", ""))[1]:
+            own[_role_key(item.role)] = (item.role, day, item.link)
     company = rf"(?i:{name})(?:\s+(?i:limited|ltd|plc|inc|llc))?\b\.?"
     advert = re.compile(rf"(?P<role>{_ROLE})\s+at\s+{company}|{company}\s+(?i:hiring|recruits?)\s+(?P<sought>{_ROLE})")
     found: dict[str, tuple[str, str, str]] = {}
@@ -2788,9 +2806,14 @@ def job_adverts(pages: PagesRead | None, lead: Any, report: str = "") -> list[tu
             # A year alone is usually from something else on the page.
             if span and (span[1] - span[0]).days <= 31:
                 day = f"{span[0]:%Y-%m-%d}" if span[0] == span[1] else f"{span[0]:%Y-%m}"
-            key = " ".join(words)
+            if posted := pages.posted(address):
+                day = posted.isoformat()
+            key = _role_key(role)
             if key not in found or day > found[key][1]:
                 found[key] = (role, day, address)
+    found = {key: item for key, item in found.items() if not own.get(key, ("", "", ""))[1]} | {
+        key: item for key, item in own.items() if item[1] or key not in found
+    }
     newest = sorted(found.values(), key=lambda item: item[1], reverse=True)
     return newest[:MAX_ADVERTS]
 
@@ -2806,16 +2829,138 @@ def add_job_adverts(report: str, pages: PagesRead | None, lead: Any) -> str:
         lines += ["", "## Hiring"]
         at = len(lines) - 1
     end = next((i for i in range(at + 1, len(lines)) if HEADING_RE.match(lines[i])), len(lines))
-    section = lines[at + 1 : end]
+    # A role the agents listed with no date gets the date its advert gives.
+    dated = [_role_key(role) for role, day, _ in adverts if day]
+    section = [
+        line
+        for line in lines[at + 1 : end]
+        if not (
+            _looks_like_claim(line)
+            and not parse_as_of_period(line)
+            and any(re.search(rf"\b{re.escape(role)}\b", _normalize_text(line)) for role in dated)
+        )
+    ]
     listed = _normalize_text(" ".join(section))
     new = [
         f"- {role} (" + (f"job advert) [date: {day}]" if day else "job advert, date not shown)") + f" [source: {link}]"
         for role, day, link in adverts
-        if _normalize_text(role) not in listed
+        if _role_key(role) not in listed
     ]
     if new:
         section = [line for line in section if not re.search(r"\bnone found\b|\bnot found\b", line, re.IGNORECASE)]
     return "\n".join([*lines[: at + 1], *section, *new, *lines[end:]])
+
+
+MAX_ADVERT_SIGNALS = 3
+
+
+def add_advert_signals(signals: str, report: str, pages: PagesRead | None, lead: Any, today: date) -> str:
+    """
+    A recent advert is news about the company. The agents find it in some runs and miss it in
+    others, so the newest ones are added from the adverts' own pages.
+    """
+    company = lead_identity(lead)["company_name"]
+    recent = [
+        item for item in job_adverts(pages, lead, report)
+        if item[1] and len(item[1]) == 10 and 0 <= (today - date.fromisoformat(item[1])).days <= 365
+    ][:MAX_ADVERT_SIGNALS]
+    lines = signals.splitlines()
+    for role, day, link in recent:
+        same = [
+            line for line in lines
+            if _page(link) in map(_page, extract_urls(line)) or re.search(rf"\b{re.escape(_role_key(role))}\b", _normalize_text(line))
+        ]
+        if any(parse_as_of_period(line) for line in same):
+            continue
+        # The agents had this one without its date.
+        lines = [line for line in lines if line not in same]
+        lines.append(f"- {company} posted a job advert for {role} [date: {day}] [source: {link}]")
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def leave_out_repeats(text: str, doubtful: Iterable[str], lead: Any) -> str:
+    """
+    A story left out in one place can sit in another part of the report in other words, such as
+    a plain job title under Hiring. Later steps would still build on it there.
+    """
+    home = _website_host(lead_identity(lead)["company_website"])
+    doubtful = list(doubtful)
+    links = {_page(url) for line in doubtful for url in extract_urls(line) if _website_host(url) != home}
+    company = set(_normalize_text(lead_identity(lead)["company_name"]).split())
+
+    def subject(line: str) -> set[str]:
+        plain = URL_RE.sub(" ", re.sub(r"\[[^\]]*\]", " ", line))
+        return {word for word in _normalize_text(plain).split() if len(word) > 3 and word not in company | PLAIN_WORDS}
+
+    subjects = [subject(line) for line in doubtful]
+    fixed = []
+    for line in (text or "").splitlines():
+        if _looks_like_claim(line) and UNCONFIRMED_COMPANY not in line:
+            cited = {_page(url) for url in extract_urls(line)}
+            words = set() if cited else subject(line)
+            same = max((len(words & doubt) for doubt in subjects), default=0)
+            if (cited and cited <= links) or (same >= 3 and same * 2 >= len(words)):
+                line = _append_tag(line, UNCONFIRMED_COMPANY)
+        fixed.append(line)
+    return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
+
+
+FACT_LINE_RE = {
+    "employees": re.compile(r"^[\s\-*]*(?:company size|employee count(?: range)?|employees|headcount)[\s*]*:[\s*]*(.+)$", re.IGNORECASE),
+    "founded": re.compile(r"^[\s\-*]*(?:year founded|founded|founding year|incorporation year)[\s*]*:[\s*]*(.+)$", re.IGNORECASE),
+    "place": re.compile(r"^[\s\-*]*(?:headquarters(?: location)?|hq(?: location)?|head office|location)[\s*]*:[\s*]*(.+)$", re.IGNORECASE),
+    "revenue": re.compile(r"^[\s\-*]*(?:annual )?revenue(?: range)?[\s*]*:[\s*]*(.+)$", re.IGNORECASE),
+}
+NOT_ON_PAGE = "[unverified: the linked page doesn't say this]"
+
+
+def _fact_on_page(fact: str, value: str, text: str) -> bool:
+    plain = _normalize_text(re.sub(r"(?<=\d),(?=\d{3})", "", text))
+    if fact == "employees":
+        if not (span := parse_employee_span(value)):
+            return True
+        people = r"(?:employees?|staff|people|headcount|workforce|team|members|professionals|company size)"
+        figure = rf"\b{span[0]}\b" if span[0] == span[1] else rf"\b{span[0]} (?:to |and )?{span[1]}\b"
+        return bool(re.search(rf"{figure}.{{0,30}}?\b{people}\b|\b{people}\b.{{0,30}}?{figure}", plain))
+    if fact == "founded":
+        return not (year := _first_year(value)) or bool(re.search(rf"\b{year}\b", plain))
+    if fact == "place":
+        parts = [_normalize_text(part) for part in re.split(r"[,(;]", value)]
+        return any(re.search(rf"\b{re.escape(part)}\b", plain) for part in parts if len(part) > 2)
+    numbers = re.findall(r"\d+(?: \d+)*", _normalize_text(re.sub(r"(?<=\d),(?=\d{3})", "", value)))
+    return not numbers or bool(re.search(rf"\b{numbers[0]}\b", plain))
+
+
+def check_fact_sources(report: str, pages: PagesRead | None, lead: Any) -> str:
+    """
+    A main fact only keeps its link when that page says it. If another page that was read does,
+    the link is changed to that one. Otherwise the fact is unverified, the same way in every run.
+    """
+    if not pages or lead is None:
+        return report
+    identity = lead_identity(lead)
+    home = _website_host(identity["company_website"])
+    fixed = []
+    for line in report.splitlines():
+        fact, found = next(((name, match) for name, rule in FACT_LINE_RE.items() if (match := rule.match(line))), ("", None))
+        links = extract_urls(line) if found else []
+        value = re.sub(r"\[[^\]]*\]", " ", found[1]) if found else ""
+        if not links or line_is_inference(line) or GAP_HINT_RE.search(value) or re.search(r"\bnot found\b|\bunknown\b", value, re.IGNORECASE):
+            fixed.append(line)
+            continue
+        if not any(_fact_on_page(fact, value, text) for text in pages.text_at(links)):
+            other = next(
+                (
+                    address for address, text in pages
+                    if address and _fact_on_page(fact, value, text)
+                    and ((home and _website_host(address) == home) or mentions_lead_company(text, identity))
+                ),
+                "",
+            )
+            bare = re.sub(r"\(\s*\)", "", URL_RE.sub("", SOURCE_TAG_RE.sub("", line))).rstrip()
+            line = f"{bare} [source: {other}]" if other else f"{bare} {NOT_ON_PAGE}"
+        fixed.append(line)
+    return "\n".join(fixed) + ("\n" if report.endswith("\n") else "")
 
 
 def add_founding_year(report: str, pages: PagesRead | None, lead: Any) -> str:
@@ -2877,12 +3022,20 @@ def review_research(
     recent_signals = mark_same_named_company(recent_signals, lead, pages, cleaned, every_line=True)
     # Later stages read the signals as they are, so a doubtful one only stays in the report.
     doubtful = [line for line in recent_signals.splitlines() if UNCONFIRMED_COMPANY in line]
+    if lead is not None:
+        doubts = [line for line in cleaned.splitlines() if UNCONFIRMED_COMPANY in line] + doubtful
+        repeats = leave_out_repeats(cleaned, doubts, lead)
+        recent_signals = leave_out_repeats(recent_signals, doubts, lead)
+    else:
+        repeats = cleaned
     recent_signals = "\n".join(line for line in recent_signals.splitlines() if UNCONFIRMED_COMPANY not in line)
     doubtful = [line for line in cleaned.splitlines() if UNCONFIRMED_COMPANY in line] + doubtful
-    cleaned = preserve_leadership_section(cleaned, research_corpus, company_name)
+    cleaned = preserve_leadership_section(repeats, research_corpus, company_name)
     if lead is not None:
         cleaned = add_job_adverts(cleaned, pages, lead)
+        recent_signals = add_advert_signals(recent_signals, cleaned, pages, lead, as_of)
         cleaned = add_founding_year(cleaned, pages, lead)
+        cleaned = check_fact_sources(cleaned, pages, lead)
     cleaned, recent_signals = use_page_days([cleaned, recent_signals], as_of, pages)
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)

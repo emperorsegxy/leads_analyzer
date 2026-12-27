@@ -241,6 +241,7 @@ def test_news_really_published_today_still_counts():
 
 def test_the_tools_keep_what_they_read(monkeypatch):
     class Page:
+        status_code = 200
         headers = {"Content-Type": "text/html"}
         encoding = None
 

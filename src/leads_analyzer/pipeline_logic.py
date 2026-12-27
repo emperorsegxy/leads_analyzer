@@ -279,6 +279,24 @@ def use_checkers_verdicts(validation: Any, text: str) -> Any:
     return fixed
 
 
+def fail_grounded(validation: Any, issues: list[str]) -> Any:
+    """Fails the Grounded check, whatever score the model gave, for claims the code found to be wrong."""
+    if not issues:
+        return validation
+    check = validation.grounded
+    why = " ".join(issues)
+    failed = check.model_copy(update={"verdict": "fail", "score": min(check.score or 3, 3), "evidence": why, "feedback": why})
+    direction = "\n".join(part for part in (validation.rewrite_direction, why) if part)
+    return validation.model_copy(
+        update={
+            "grounded": failed,
+            "verdict": "failed",
+            "blocking_issues": [*(validation.blocking_issues or []), *issues],
+            "rewrite_direction": direction,
+        }
+    )
+
+
 def settle_verdict(validation: Any, passed: bool) -> Any:
     """The verdict as the rules decided it, because the model's own can say something else."""
     if passed == (validation.verdict == "passed"):

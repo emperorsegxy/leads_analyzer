@@ -130,7 +130,9 @@ SECTOR_NEWS_RE = re.compile(
 )
 COMPANY_EVENT_RE = re.compile(
     r"\b(?:announc\w*|launch\w*|rais\w*|hir\w*|appoint\w*|open\w*|"
-    r"partner\w*|rebrand\w*|expand\w*|acqui\w*|unveil\w*|introduc\w*)\b",
+    r"partner\w*|rebrand\w*|expand\w*|acqui\w*|unveil\w*|introduc\w*|"
+    # "Advert for Site Supervisor" names a job, not another company.
+    r"advert\w*|vacanc\w*|recruit\w*|job (?:post|listing|opening)\w*)\b",
     re.IGNORECASE,
 )
 MULTIWORD_ORG_RE = re.compile(
@@ -244,6 +246,8 @@ def home_places(identity: Mapping[str, str], report: str = "") -> set[str]:
         for text in written
         for part in re.split(r"[,/;&()|]|\band\b", text)
     }
+    # "Harbour Phase 1" is in Harbour, which is all that most pages say.
+    places |= {re.sub(r"\s+(?:phase|zone|sector|block|extension|ext)\b.*$", "", place) for place in places}
     places.add(site_country(host))
     ignored = PLACE_WORDS | {" ".join(company_name_tokens(identity.get("company_name", "")))}
     places = {

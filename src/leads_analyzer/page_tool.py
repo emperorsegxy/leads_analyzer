@@ -7,16 +7,19 @@ call that fitted.
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Iterator
 from datetime import date
 from typing import Any
+from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
 from crewai_tools import ScrapeWebsiteTool
 from crewai_tools.security.safe_path import validate_url
 
-from leads_analyzer.pages_read import pages
+from leads_analyzer.pages_read import Advert, Outline, pages, written_days
 
 # The longest useful page in real runs was about 32,000 characters.
 MAX_CHARACTERS = 40_000
@@ -24,6 +27,61 @@ MAX_BYTES = 3_000_000
 # "[spb_text_block width="1/2"]", which WordPress leaves behind when a page builder is gone.
 SHORTCODE = re.compile(r"\[/?[a-z]+(?:_[a-z0-9]+)+(?:\s[^\]]{0,2000})?\]")
 READABLE = re.compile(r"^(text/|application/(.+\+)?(xml|json)\b|$)")
+
+
+# "Posted on Wed 09th Oct, 2019" on a job page that keeps the date out of its data.
+POSTED_RE = re.compile(r"\b(?:date )?posted(?: on)?\s*:?\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)\w*,?\s+)?([^\n]{6,24})", re.IGNORECASE)
+JOB_PAGE_RE = re.compile(r"jobs?\b|vacanc|career", re.IGNORECASE)
+
+
+def _day(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return None
+
+
+def _entries(data: Any) -> Iterator[dict[str, Any]]:
+    """Every object in a page's data, however deep it is."""
+    if isinstance(data, dict):
+        yield data
+        data = list(data.values())
+    if isinstance(data, list):
+        for item in data:
+            yield from _entries(item)
+
+
+def job_advert(soup: BeautifulSoup, address: str) -> Advert | None:
+    """The role a job page advertises, from the data it keeps for search engines."""
+    found: dict[tuple[str, str], Advert] = {}
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.get_text(), strict=False)
+        except ValueError:
+            continue
+        for item in _entries(data):
+            company = item.get("hiringOrganization")
+            company = company.get("name") if isinstance(company, dict) else company
+            role = re.sub(r"(?<=\w)\(", " (", re.sub(r"\s+", " ", BeautifulSoup(str(item.get("title") or ""), "html.parser").get_text())).strip()
+            if "JobPosting" not in str(item.get("@type")) or not role or not company:
+                continue
+            advert = Advert(role, str(company), address, _day(item.get("datePosted")), _day(item.get("validThrough")))
+            found[role.lower(), str(company).lower()] = advert
+    # A page listing many adverts isn't any one advert's page.
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
+def outline(soup: BeautifulSoup, address: str) -> Outline:
+    def words(tag: Any) -> str:
+        return re.sub(r"\s+", " ", tag.get_text(" ")).strip()
+
+    headings = dict.fromkeys(text for tag in soup.find_all(re.compile(r"^h[1-6]$")) if 2 < len(text := words(tag)) <= 90)
+    links = {}
+    for tag in soup.find_all("a", href=True):
+        link = urljoin(address, tag["href"]).partition("#")[0]
+        if link.startswith("http"):
+            links.setdefault(link, words(tag)[:80])
+    return Outline(tuple(headings), tuple((text, link) for link, text in links.items()))
 
 
 def date_posted(soup: BeautifulSoup) -> date | None:
@@ -57,6 +115,9 @@ class GuardedScrapeTool(ScrapeWebsiteTool):
             cookies=self.cookies or {},
             stream=True,
         ) as page:
+            if page.status_code >= 400:
+                # The words on an error page aren't the site's.
+                return f"This page couldn't be opened (error {page.status_code}). Use another source."
             kind = page.headers.get("Content-Type", "").partition(";")[0].strip().lower()
             for chunk in page.iter_content(64 * 1024):
                 body += chunk
@@ -72,12 +133,17 @@ class GuardedScrapeTool(ScrapeWebsiteTool):
 
         soup = BeautifulSoup(bytes(body), "html.parser", from_encoding=charset)
         posted = date_posted(soup)
+        advert, shape = job_advert(soup, address), outline(soup, address)
         text = soup.get_text(" ")
         text = SHORTCODE.sub(" ", text)
         text = re.sub(r"\s+\n\s+", "\n", re.sub(r"[ \t]+", " ", text))
         if len(text) > MAX_CHARACTERS:
             text = text[:MAX_CHARACTERS] + "\n[The page is longer. Only the first part is shown.]"
+        if not posted and JOB_PAGE_RE.search(address):
+            written = [days for line in POSTED_RE.findall(text) for _, days in written_days(line, date.today())[:1]]
+            days = set().union(*written)
+            posted = days.pop() if len(days) == 1 else None
         if posted:
             text = f"Date posted: {posted}\n{text}"
-        pages.add(address, text, posted)
+        pages.add(address, text, posted, advert, shape)
         return "The following text is scraped website content:\n\n" + text

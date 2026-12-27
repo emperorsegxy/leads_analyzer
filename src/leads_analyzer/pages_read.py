@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
@@ -47,11 +48,33 @@ WRITTEN_DAY_RE = re.compile(
 JOB_ADDRESS_RE = re.compile(r"\b(?:jobs?|vacanc\w+|careers?)\b", re.IGNORECASE)
 
 
+@dataclass(frozen=True)
+class Advert:
+    """One open role, as the advert's own page gives it."""
+
+    role: str
+    company: str
+    link: str
+    posted: date | None = None
+    closes: date | None = None
+
+
+@dataclass(frozen=True)
+class Outline:
+    """A page's headings and its links: the words on each link and where it goes."""
+
+    headings: tuple[str, ...] = ()
+    links: tuple[tuple[str, str], ...] = ()
+
+
 class PagesRead:
     def __init__(self) -> None:
         self._pages: list[tuple[str, str]] = []  # Everything seen, search results included.
         self._opened: list[tuple[str, str]] = []  # Only the pages that were opened.
         self._posted: dict[str, date] = {}
+        self._adverts: dict[str, Advert] = {}
+        self._outlines: dict[str, Outline] = {}
+        self.searches: list[tuple[str, bool]] = []  # What was searched for, and whether it worked.
 
     def __bool__(self) -> bool:
         return bool(self._pages)
@@ -60,13 +83,48 @@ class PagesRead:
         self._pages.clear()
         self._opened.clear()
         self._posted.clear()
+        self._adverts.clear()
+        self._outlines.clear()
+        self.searches.clear()
 
-    def add(self, address: str, text: str, posted: date | None = None) -> None:
+    def add(
+        self,
+        address: str,
+        text: str,
+        posted: date | None = None,
+        advert: Advert | None = None,
+        outline: Outline | None = None,
+    ) -> None:
         """`posted` is the day a job page gives for its advert, which often isn't in the text."""
         self._pages.append((address, text))
         self._opened.append((address, text))
         if posted:
             self._posted[_address(address)] = posted
+        if advert:
+            self._adverts[_address(address)] = advert
+        if outline:
+            self._outlines[_address(address)] = outline
+
+    @property
+    def adverts(self) -> list[Advert]:
+        return list(self._adverts.values())
+
+    def opened(self, address: str) -> bool:
+        return any(_address(item) == _address(address) for item, _ in self._opened)
+
+    def posted(self, address: str) -> date | None:
+        return self._posted.get(_address(address))
+
+    def site(self, website: str) -> list[tuple[str, str, Outline]]:
+        """The pages of one site that were opened: the address, the text and the outline."""
+        home = website_host(website)
+        found = {_address(address): (address, text) for address, text in self._opened if home and website_host(address) == home}
+        return [(address, text, self._outlines.get(key, Outline())) for key, (address, text) in found.items()]
+
+    def text_at(self, addresses: Iterable[str]) -> list[str]:
+        """What was read at these addresses, search results included."""
+        wanted = {_address(item) for item in addresses}
+        return [text for address, text in self._pages if _address(address) in wanted]
 
     def add_results(self, found: Any) -> None:
         """Each search result counts on its own. The search itself doesn't, because it repeats the question."""
@@ -285,7 +343,18 @@ def _near(name: str, text: str) -> list[str]:
 
 def _days_in(text: str, today: date) -> set[date]:
     """Every day written on a page. One with no year is the nearest, and usually a past one."""
+    return set().union(*(days for _, days in written_days(text, today)))
+
+
+def written_days(text: str, today: date) -> list[tuple[str, set[date]]]:
+    """Each day written in a text, and what it can mean."""
+    found_days: list[tuple[str, set[date]]] = []
     days: set[date] = set()
+
+    def start(written: str) -> None:
+        nonlocal days
+        days = set()
+        found_days.append((written, days))
 
     def add(year: str | int, month: int, day: str | int, nearest: bool = False) -> None:
         try:
@@ -299,18 +368,21 @@ def _days_in(text: str, today: date) -> set[date]:
     for found in WRITTEN_DAY_RE.finditer(words):
         month = MONTHS.index((found["month"] or found["first"])[:3]) + 1
         day = found["day"] or found["second"]
+        start(found[0])
         if year := found["year"] or found["later"]:
             add(year, month, day)
         else:
             for year in (today.year - 1, today.year, today.year + 1):
                 add(year, month, day, nearest=True)
     for found in re.finditer(r"\b(\d{4}) (\d{2}) (\d{2})\b", words):
+        start(found[0])
         add(found[1], int(found[2]), found[3])
     for found in re.finditer(rf"\b(\d{{1,2}}) (\d{{1,2}}) ({_YEAR})\b", words):
+        start(found[0])
         # 4/12/2026 is read both ways round.
         add(found[3], int(found[2]), found[1])
         add(found[3], int(found[1]), found[2])
-    return days
+    return found_days
 
 
 def _age_fits(text: str, day: date, today: date) -> bool:

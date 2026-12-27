@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any
 
 from crewai_tools import SerperDevTool
@@ -22,6 +23,7 @@ from leads_analyzer.pages_read import pages
 logger = logging.getLogger(__name__)
 
 MAX_SERPER_RESULTS = 10
+RETRY_AFTER = 2  # Seconds.
 QUOTE_RE = re.compile(r"[\"“”„‟]")
 SITE_RE = re.compile(r"\bsite:([^\s]+)", re.IGNORECASE)
 OPERATOR_RE = re.compile(r"\b(?:OR|AND)\b", re.IGNORECASE)
@@ -90,6 +92,13 @@ class GuardedSerperTool(SerperDevTool):
     n_results: int = Field(default=MAX_SERPER_RESULTS)
 
     def _run(self, **kwargs: Any) -> Any:
+        found = self._try(**kwargs)
+        query = str(kwargs.get("search_query") or kwargs.get("query") or "")
+        if not query_looks_malformed(query):
+            pages.searches.append((query, not (isinstance(found, dict) and found.get("error"))))
+        return found
+
+    def _try(self, **kwargs: Any) -> Any:
         raw_query = kwargs.get("search_query") or kwargs.get("query") or ""
         search_type = kwargs.get("search_type", self.search_type)
         if query_looks_malformed(str(raw_query)):
@@ -101,7 +110,13 @@ class GuardedSerperTool(SerperDevTool):
 
         cleaned = sanitize_search_query(str(raw_query))
         try:
-            return self._search(cleaned, search_type, kwargs)
+            try:
+                return self._search(cleaned, search_type, kwargs)
+            except RequestException as exc:
+                if is_blocked_query_error(exc):
+                    raise
+                time.sleep(RETRY_AFTER)  # A dropped connection often works the second time.
+                return self._search(cleaned, search_type, kwargs)
         except (HTTPError, RequestException, ValueError) as exc:
             if not is_blocked_query_error(exc):
                 logger.warning("Serper search failed for %r: %s", cleaned, exc)
