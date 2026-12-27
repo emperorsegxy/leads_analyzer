@@ -381,6 +381,13 @@ ARTICLE_OR_PREP = {
     "a", "an", "the", "its", "their", "our", "his", "her", "this", "that",
     "in", "on", "at", "of", "for", "to", "from", "across", "by", "with", "into",
 }
+HELPER_WORDS = {
+    "am", "is", "are", "was", "were", "be", "been", "being",
+    "has", "have", "had", "having",
+    "do", "does", "did",
+    "will", "would", "shall", "should", "can", "could", "may", "might", "must",
+}
+PLACE_BREAK = {"in", "on", "at", "from", "across"}
 FIGURE_RE = re.compile(
     r"[₦$€£]\s*\d[\d,.]*(?:\s*(?:m|bn|b|million|billion))?|\b\d{2,}\b",
     re.IGNORECASE,
@@ -424,8 +431,57 @@ def _claim_names(claim: str, company: set[str]) -> list[str]:
 
 
 def _is_verb(word: str) -> bool:
-    lower = word.lower()
-    return bool(re.search(r"(?:ing|ed|es)$", lower) or (lower.endswith("s") and len(lower) >= 5))
+    """Whether this word can be the claim action. Position picks it; spelling does not."""
+    plain = (word or "").lower()
+    if not plain or not WORD_RE.fullmatch(plain):
+        return False
+    if plain in HELPER_WORDS or plain in ARTICLE_OR_PREP:
+        return False
+    if REPORTING_RE.match(plain):
+        return False
+    return True
+
+
+def _consonant_shape(word: str) -> str:
+    return re.sub(r"[aeiou]", "", word or "")
+
+
+def _same_action(left: str, right: str) -> bool:
+    """Match an action across tense, including regular endings and vowel-change past forms."""
+    first, second = (left or "").lower(), (right or "").lower()
+    if not first or not second:
+        return False
+    first_stem, second_stem = _stem(first), _stem(second)
+    if first == second or first_stem == second_stem or first_stem == second or first == second_stem:
+        return True
+    # Short vowel-change pairs such as win/won keep the same consonants.
+    if (
+        len(first_stem) == 3
+        and len(second_stem) == 3
+        and first_stem != second_stem
+        and _consonant_shape(first_stem)
+        and _consonant_shape(first_stem) == _consonant_shape(second_stem)
+    ):
+        return True
+    return False
+
+
+def _action_on_page(action: str, page: str) -> bool:
+    return any(_same_action(action, raw) for raw in WORD_RE.findall(page or ""))
+
+
+def _object_words(words: list[str], company: set[str]) -> list[str]:
+    phrase: list[str] = []
+    for raw in words:
+        plain = raw.lower()
+        if plain in PLACE_BREAK:
+            break
+        if plain in ARTICLE_OR_PREP or plain in HELPER_WORDS or plain in company:
+            continue
+        if REPORTING_RE.match(plain):
+            continue
+        phrase.append(plain)
+    return phrase
 
 
 def _action_and_object(claim: str, company: set[str]) -> tuple[str, str] | None:
@@ -436,33 +492,15 @@ def _action_and_object(claim: str, company: set[str]) -> tuple[str, str] | None:
         plain = raw.lower()
         if plain in company:
             continue
-        if REPORTING_RE.match(plain):
-            continue
         if _is_verb(plain):
             action = plain
             action_at = index
             break
     if not action:
         return None
-    after = words[action_at + 1 :]
-    phrase: list[str] = []
-    for raw in after:
-        plain = raw.lower()
-        if plain in {"in", "on", "at", "from", "across"}:
-            break
-        if raw[0].isupper() or plain in ARTICLE_OR_PREP or plain in company:
-            continue
-        if REPORTING_RE.match(plain) or _is_verb(plain):
-            continue
-        phrase.append(plain)
+    phrase = _object_words(words[action_at + 1 :], company)
     if not phrase:
-        before = []
-        for raw in words[:action_at]:
-            plain = raw.lower()
-            if raw[0].isupper() or plain in ARTICLE_OR_PREP or plain in company:
-                continue
-            before.append(plain)
-        phrase = before
+        phrase = _object_words(words[:action_at], company)
     if not phrase:
         return None
     return action, phrase[-1]
@@ -489,7 +527,7 @@ def page_supports_claim(claim: str, page: str, company_name: str = "") -> bool:
             return bool((claim or "").strip()) and normalize_text(claim) in haystack
         return False
     action, thing = parsed
-    if _stem(action) not in page_forms and action not in page_forms:
+    if not _action_on_page(action, page):
         return False
     if thing not in page_forms and _stem(thing) not in page_forms:
         return False
