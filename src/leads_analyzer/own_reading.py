@@ -387,7 +387,15 @@ HELPER_WORDS = {
     "do", "does", "did",
     "will", "would", "shall", "should", "can", "could", "may", "might", "must",
 }
+PRONOUNS = {
+    "i", "me", "my", "you", "your", "he", "him", "his",
+    "she", "it", "we", "us", "they", "them",
+    "who", "whom", "which",
+}
+PRE_ACTION_WORDS = {"also", "just", "already", "still", "then", "now", "later", "soon"}
+CLAUSE_LINK = {"and", "or", "then"}
 PLACE_BREAK = {"in", "on", "at", "from", "across"}
+PAGE_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z'-]*|[,;]")
 FIGURE_RE = re.compile(
     r"[₦$€£]\s*\d[\d,.]*(?:\s*(?:m|bn|b|million|billion))?|\b\d{2,}\b",
     re.IGNORECASE,
@@ -430,20 +438,37 @@ def _claim_names(claim: str, company: set[str]) -> list[str]:
     return names
 
 
+def _is_adverb(word: str) -> bool:
+    plain = (word or "").lower()
+    return len(plain) > 3 and plain.endswith("ly")
+
+
 def _is_verb(word: str) -> bool:
     """Whether this word can be the claim action. Position picks it; spelling does not."""
     plain = (word or "").lower()
     if not plain or not WORD_RE.fullmatch(plain):
         return False
-    if plain in HELPER_WORDS or plain in ARTICLE_OR_PREP:
+    if plain in HELPER_WORDS or plain in ARTICLE_OR_PREP or plain in PRONOUNS:
         return False
     if REPORTING_RE.match(plain):
+        return False
+    if _is_adverb(plain) or plain in PRE_ACTION_WORDS:
         return False
     return True
 
 
 def _consonant_shape(word: str) -> str:
     return re.sub(r"[aeiou]", "", word or "")
+
+
+def _one_vowel_apart(left: str, right: str) -> bool:
+    if len(left) != len(right):
+        return False
+    diffs = [(first, second) for first, second in zip(left, right) if first != second]
+    if len(diffs) != 1:
+        return False
+    first, second = diffs[0]
+    return first in "aeiou" and second in "aeiou"
 
 
 def _same_action(left: str, right: str) -> bool:
@@ -454,20 +479,58 @@ def _same_action(left: str, right: str) -> bool:
     first_stem, second_stem = _stem(first), _stem(second)
     if first == second or first_stem == second_stem or first_stem == second or first == second_stem:
         return True
-    # Short vowel-change pairs such as win/won keep the same consonants.
+    # Short vowel-change pairs such as win/won. Longer regular forms already match by stem,
+    # so a word like "fired" is not compared with a function word that only shares consonants.
+    if max(len(first), len(second)) > 4:
+        return False
     if (
         len(first_stem) == 3
         and len(second_stem) == 3
         and first_stem != second_stem
         and _consonant_shape(first_stem)
         and _consonant_shape(first_stem) == _consonant_shape(second_stem)
+        and _one_vowel_apart(first_stem, second_stem)
+        and ("i" in first_stem or "i" in second_stem)
     ):
         return True
     return False
 
 
-def _action_on_page(action: str, page: str) -> bool:
-    return any(_same_action(action, raw) for raw in WORD_RE.findall(page or ""))
+def _page_action_words(page: str, company: set[str]) -> set[str]:
+    """Words used as actions on the page, not every word that happens to appear."""
+    found: set[str] = set()
+    for sentence in re.split(r"(?<=[.?!])\s+|\n+| / ", page or ""):
+        expect_action = False
+        for raw in PAGE_TOKEN_RE.findall(sentence):
+            if raw in {",", ";"}:
+                expect_action = True
+                continue
+            plain = raw.lower()
+            if plain in company or plain in PRONOUNS or plain in CLAUSE_LINK:
+                expect_action = True
+                continue
+            if (
+                plain in HELPER_WORDS
+                or REPORTING_RE.match(plain)
+                or _is_adverb(plain)
+                or plain in PRE_ACTION_WORDS
+            ):
+                if expect_action or plain in HELPER_WORDS or REPORTING_RE.match(plain):
+                    expect_action = True
+                continue
+            if plain in ARTICLE_OR_PREP:
+                continue
+            if expect_action:
+                found.add(plain)
+                expect_action = False
+                continue
+            if re.search(r"(?:ing|ed)$", plain):
+                found.add(plain)
+    return found
+
+
+def _action_on_page(action: str, page: str, company: set[str] | None = None) -> bool:
+    return any(_same_action(action, raw) for raw in _page_action_words(page, company or set()))
 
 
 def _object_words(words: list[str], company: set[str]) -> list[str]:
@@ -476,7 +539,13 @@ def _object_words(words: list[str], company: set[str]) -> list[str]:
         plain = raw.lower()
         if plain in PLACE_BREAK:
             break
-        if plain in ARTICLE_OR_PREP or plain in HELPER_WORDS or plain in company:
+        if (
+            plain in ARTICLE_OR_PREP
+            or plain in HELPER_WORDS
+            or plain in PRONOUNS
+            or plain in company
+            or _is_adverb(plain)
+        ):
             continue
         if REPORTING_RE.match(plain):
             continue
@@ -527,7 +596,7 @@ def page_supports_claim(claim: str, page: str, company_name: str = "") -> bool:
             return bool((claim or "").strip()) and normalize_text(claim) in haystack
         return False
     action, thing = parsed
-    if not _action_on_page(action, page):
+    if not _action_on_page(action, page, company):
         return False
     if thing not in page_forms and _stem(thing) not in page_forms:
         return False
