@@ -19,7 +19,8 @@ from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
     ServiceMatchingCrew,
     ServiceRecommendation,
 )
-from leads_analyzer.email_dates import email_date_issues
+from leads_analyzer.email_dates import ClaimMemory, email_date_issues
+from leads_analyzer.event_details import event_detail_issues, strip_event_details
 from leads_analyzer.email_trace import collect_evidence, email_line_texts, numbered, resolve
 from leads_analyzer.env import load_env, missing_runtime_keys, resolve_sender
 from leads_analyzer.events import EventHandler, Step, StepEvent
@@ -499,6 +500,14 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             )
             merge_repeated_pains(profile)
             drop_missing_pains(profile)
+            strip_event_details(
+                profile,
+                self.state.research_report,
+                self.state.recent_signals,
+                pages,
+                today=parse_iso_date(self.state.today) if self.state.today else None,
+                company_name=self.state.company_name,
+            )
 
         self.pain_names = [
             pain.description
@@ -750,6 +759,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             print(f"      {self.state.contact_title_check}")
 
         iteration = 1
+        claims = ClaimMemory()
         rewrite_feedback = self.rewrite.feedback() if self.rewrite else ""
         blocking_issues: list[str] = []
         positive_notes: list[str] = []
@@ -831,12 +841,16 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 print("         Recency check failed: old or undated news presented as current.")
 
             whole = f"{email.subject_line}\n{email.body}"
-            wrong = email_date_issues(
-                whole, self.state.recent_signals, self.state.research_report,
-                parse_iso_date(self.state.today), self.state.company_name,
+            today = parse_iso_date(self.state.today)
+            extra = event_detail_issues(
+                whole, self.state.recent_signals, self.state.research_report, pages, today, self.state.company_name,
             )
-            wrong += absence_issues(whole)
-            wrong += figure_issues(whole, self.state.page_passages, self.state.research_report, self._known_figures())
+            extra += absence_issues(whole)
+            extra += figure_issues(whole, self.state.page_passages, self.state.research_report, self._known_figures())
+            wrong = claims.check(
+                whole, self.state.recent_signals, self.state.research_report,
+                today, self.state.company_name, extra=extra,
+            )
             if wrong:
                 validation = fail_grounded(validation, wrong)
                 print("         The code found a date, a figure or a claim about their website that isn't right.")

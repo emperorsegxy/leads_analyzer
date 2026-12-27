@@ -1,5 +1,6 @@
 """An exact day has to be on the page it came from. A real run dated a 10 November advert 4 December. Names are invented."""
 
+import re
 from datetime import date
 
 import pytest
@@ -92,6 +93,7 @@ def test_a_day_the_page_shows_is_kept(page):
 def test_a_day_nothing_shows_is_dropped(page):
     news = f"{SITE}/news/showroom"
     kept = signal(f"- New showroom opened [date: 2026-12-04] [source: {news}]", (news, page)).strip()
+    kept = re.sub(r"\s*\[owned:[^\]]+\]", "", kept)
     assert kept.lstrip("- ") == f"New showroom opened [source: {news}] {UNDATED}"
 
 
