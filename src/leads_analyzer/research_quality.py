@@ -2518,7 +2518,14 @@ def use_page_days(texts: Iterable[str], today: date, pages: PagesRead | None) ->
             if sourced:
                 moved[day] = right
             changed = True
-            fixed = _swap_day(fixed, day, right)
+            if right:
+                fixed = _swap_day(fixed, day, right)
+                continue
+            month = pages.recovered_month(addresses, today) if sourced else None
+            fixed = _swap_day(fixed, day, None)
+            if month:
+                fixed = f"{fixed} [as-of: {month:%Y-%m}]"
+            break
         if not changed:
             return line
         if not parse_as_of_period(fixed) and "[undated" not in fixed.lower():
@@ -2646,8 +2653,12 @@ def mark_same_named_company(
         links = extract_urls(line)
         if news and links and _looks_like_claim(line) and UNCONFIRMED_COMPANY not in line:
             owned, rule, page = source_belongs(links, lead, pages)
+            blocked_social = any(pages.open_failed(link) and "instagram." in link.lower() for link in links)
             # Ownership uses only the source. The older same-name check still runs after that.
-            if not owned or not pages.fit_lead(re.sub(r"\[[^\]]*\]", " ", line), links, lead, report):
+            # An Instagram page that blocked the reader is kept undated, not treated as another company.
+            if blocked_social:
+                pass
+            elif not owned or not pages.fit_lead(re.sub(r"\[[^\]]*\]", " ", line), links, lead, report):
                 line = _append_tag(line, UNCONFIRMED_COMPANY)
             elif rule and page and not OWNED_RE.search(line):
                 line = _append_tag(line, owned_tag(rule, page))
@@ -2789,7 +2800,7 @@ def annotate_dated_event_lines(report: str, today: str | date | None = None) -> 
         if in_quality or in_gaps or in_signals or not _looks_like_claim(line):
             out.append(line)
             continue
-        if line_is_inference(line) or line_is_not_this_company(line):
+        if line_is_inference(line) or line_is_not_this_company(line) or says_nothing_was_found(line):
             out.append(line)
             continue
         if looks_like_financial_table_line(line) and not looks_like_event_line(line):
@@ -3240,6 +3251,13 @@ def review_research(
         doubtful=_without_repeats(doubtful),
         today=as_of.isoformat(),
     )
+    from leads_analyzer.unreadable import drop_unreadable_claims, mark_blocked_social
+
+    labelled = drop_unreadable_claims(labelled, pages)
+    annotated_signals = drop_unreadable_claims(annotated_signals, pages)
+    labelled = mark_blocked_social(labelled, pages)
+    annotated_signals = mark_blocked_social(annotated_signals, pages)
+    result.recent_signals = annotated_signals
     result.report = labelled.rstrip() + "\n" + _quality_block(result)
     return result
 

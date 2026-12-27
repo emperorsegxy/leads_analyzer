@@ -14,12 +14,29 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlsplit
 
+from datetime import date
+
 from leads_analyzer.company_identity import company_name_tokens, lead_identity, mentions_lead_company, website_host
 from leads_analyzer.page_tool import GuardedScrapeTool
 from leads_analyzer.pages_read import PagesRead, pages
 from leads_analyzer.search_tool import GuardedSerperTool
+from leads_analyzer.pages_read import written_days
+from leads_analyzer.signal_recency import (
+    classify_period,
+    distinctive_tokens,
+    normalize_text,
+    parse_as_of_period,
+    utc_today,
+)
+from leads_analyzer.source_ownership import source_belongs
 
 logger = logging.getLogger(__name__)
+
+OPEN_FAILED_RE = re.compile(
+    r"this page couldn't be opened|this address is a file|use another source",
+    re.IGNORECASE,
+)
+GONE_REASONS = ("expired", "page wouldn't open", "not about them", "not found")
 
 MAX_ADVERT_PAGES = 10
 MAX_SITE_PAGES = 7
@@ -40,6 +57,35 @@ MAIN_PAGES = [
 ]
 
 
+def page_open_failed(text: str) -> tuple[bool, str]:
+    """Whether the reader returned an error instead of the page."""
+    raw = text or ""
+    if OPEN_FAILED_RE.search(raw):
+        return True, raw.strip()
+    return False, ""
+
+
+def own_search_summary(seen: PagesRead = pages) -> dict[str, Any]:
+    """Short structured record of the engine's own searches, for the run outputs."""
+    queries = []
+    for item in seen.search_log:
+        queries.append(
+            {
+                "query": item.get("query", ""),
+                "worked": bool(item.get("worked")),
+                "result_count": len(item.get("results") or []),
+                "results": list(item.get("results") or []),
+                "opened": list(item.get("opened") or []),
+                "failed_to_open": list(item.get("failed_to_open") or []),
+                "rejected": list(item.get("rejected") or []),
+            }
+        )
+    return {
+        "queries": queries,
+        "failed_opens": [{"url": url, "reason": reason} for url, reason in seen.failed_opens.items()],
+    }
+
+
 def read_by_code(lead: Any, seen: PagesRead = pages) -> list[str]:
     """Finds job adverts and reads the company's main pages. Returns what didn't work, in plain words."""
     problems: list[str] = []
@@ -51,18 +97,44 @@ def read_by_code(lead: Any, seen: PagesRead = pages) -> list[str]:
     failed = [query for query, worked in seen.searches if not worked]
     if failed and not problems:
         problems.append(f"{len(failed)} of {len(seen.searches)} web searches didn’t work, so some news may be missing.")
+    summary = own_search_summary(seen)
+    logger.info("Own searches: %s", summary)
+    for item in seen.search_log:
+        logger.info(
+            "Own search %r worked=%s results=%s opened=%s failed=%s rejected=%s",
+            item.get("query"),
+            item.get("worked"),
+            item.get("results"),
+            item.get("opened"),
+            item.get("failed_to_open"),
+            item.get("rejected"),
+        )
     return problems
 
 
-def _open(addresses: Iterable[str]) -> None:
+def _open(addresses: Iterable[str], seen: PagesRead = pages) -> dict[str, list]:
+    opened: list[str] = []
+    failed: list[dict[str, str]] = []
+
     def one(address: str) -> None:
         try:
-            GuardedScrapeTool()._run(website_url=address)
+            text = GuardedScrapeTool()._run(website_url=address)
         except Exception as exc:  # Many job sites turn away programs.
             logger.info("Couldn't open %s: %s", address, exc)
+            seen.fail_open(address, str(exc) or "page wouldn't open")
+            failed.append({"url": address, "reason": "page wouldn't open"})
+            return
+        broke, reason = page_open_failed(str(text or ""))
+        if broke:
+            seen.fail_open(address, reason)
+            failed.append({"url": address, "reason": "page wouldn't open"})
+            logger.info("Couldn't open %s: %s", address, reason)
+            return
+        opened.append(address)
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         list(pool.map(one, addresses))
+    return {"opened": opened, "failed_to_open": failed}
 
 
 def job_searches(lead: Any) -> list[str]:
@@ -97,7 +169,17 @@ def _read_adverts(lead: Any, seen: PagesRead) -> list[str]:
             # An advert's own address or title names the company. A list of jobs only mentions it.
             title = re.sub(r"[-_/]", " ", f"{urlsplit(address).path} {text[:90]}")
             named[address] = named.get(address, False) or mentions_lead_company(title, identity)
-    _open(sorted(named, key=lambda address: not named[address])[:MAX_ADVERT_PAGES])
+    chosen = sorted(named, key=lambda address: not named[address])[:MAX_ADVERT_PAGES]
+    opened = _open(chosen, seen)
+    rejected = []
+    for address, text in seen:
+        host = website_host(address)
+        if address.startswith("http") and host != home and address not in named and JOB_RESULT_RE.search(f"{address} {text}"):
+            rejected.append({"url": address, "reason": "not about them"})
+    if seen.search_log:
+        seen.search_log[-1]["opened"] = opened["opened"]
+        seen.search_log[-1]["failed_to_open"] = opened["failed_to_open"]
+        seen.search_log[-1]["rejected"] = rejected
     if worked and not any(worked):
         return ["The search for job adverts didn’t work, so open roles may be missing."]
     return []
@@ -111,7 +193,7 @@ def _read_site(lead: Any, seen: PagesRead) -> list[str]:
     front = website if website.startswith("http") else f"https://{website}"
     front = f"{urlsplit(front).scheme}://{urlsplit(front).netloc}/"
     if not seen.opened(front):
-        _open([front])
+        _open([front], seen)
     links = [
         (text, link)
         for _, _, outline in seen.site(website)
@@ -124,7 +206,7 @@ def _read_site(lead: Any, seen: PagesRead) -> list[str]:
         # The shortest address is the main page, not something inside it.
         for link in sorted(set(found), key=lambda link: (len(urlsplit(link).path), link))[:1]:
             wanted.setdefault(link)
-    _open([link for link in wanted if not seen.opened(link)][:MAX_SITE_PAGES])
+    _open([link for link in wanted if not seen.opened(link)][:MAX_SITE_PAGES], seen)
     if not readable_site(website, seen):
         return ["Their website couldn’t be opened, so nobody checked what’s on it."]
     return []
@@ -132,4 +214,367 @@ def _read_site(lead: Any, seen: PagesRead) -> list[str]:
 
 def readable_site(website: str, seen: PagesRead) -> bool:
     return any(len(text) >= MIN_PAGE_TEXT for _, text, _ in seen.site(website))
+
+
+def parse_recheck_links(lead: Any = None) -> list[dict[str, str]]:
+    """Links to reopen on a rerun. Accepts the lead payload, a list, or RECHECK_LINKS."""
+    import json
+    import os
+
+    raw = None
+    if isinstance(lead, dict):
+        raw = lead.get("recheck_links")
+    elif lead is not None:
+        raw = getattr(lead, "recheck_links", None)
+    if raw in (None, "", []):
+        env = os.environ.get("RECHECK_LINKS", "").strip()
+        if env:
+            try:
+                raw = json.loads(env)
+            except ValueError:
+                raw = [item.strip() for item in env.split(",") if item.strip()]
+    items: list[dict[str, str]] = []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = [raw]
+    for item in raw or []:
+        if isinstance(item, str) and item.strip():
+            items.append({"url": item.strip(), "claim": "", "saved_date": ""})
+        elif isinstance(item, dict) and str(item.get("url") or "").strip():
+            items.append(
+                {
+                    "url": str(item.get("url")).strip(),
+                    "claim": str(item.get("claim") or ""),
+                    "saved_date": str(item.get("saved_date") or item.get("date") or ""),
+                }
+            )
+    return items
+
+
+def _live_read(url: str, seen: PagesRead) -> str:
+    try:
+        text = GuardedScrapeTool()._run(website_url=url)
+    except Exception as exc:
+        seen.fail_open(url, str(exc) or "page wouldn't open")
+        return f"This page couldn't be opened. {exc}"
+    broke, reason = page_open_failed(str(text or ""))
+    if broke:
+        seen.fail_open(url, reason)
+    return str(text or "")
+
+
+def recheck_earlier_links(
+    links: list[Any],
+    lead: Any,
+    today: Any,
+    *,
+    pages: PagesRead = pages,
+    reader: Any = None,
+) -> dict[str, Any]:
+    """
+    Reopen earlier news links live. Keep an item only when the page still loads,
+    belongs to this company, and is still recent by the date on the page now.
+    A saved date is never reused.
+    """
+    as_of = utc_today(date.fromisoformat(str(today)[:10]) if today else None)
+    kept: list[dict[str, str]] = []
+    gone: list[dict[str, str]] = []
+    read = reader or (lambda url: _live_read(url, pages))
+    for item in parse_recheck_links({"recheck_links": links} if not isinstance(links, dict) else links):
+        url = item["url"]
+        text = str(read(url) or "")
+        broke, reason = page_open_failed(text)
+        failed = pages.open_failed(url)
+        if broke:
+            status = "404" in f"{text} {reason}"
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "not found" if status else "page wouldn't open",
+                    "detail": reason or text,
+                }
+            )
+            continue
+        if pages.open_failed(url) and not pages.opened(url):
+            failed = pages.open_failed(url)
+            status = "404" in failed
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "not found" if status else "page wouldn't open",
+                    "detail": failed,
+                }
+            )
+            continue
+        if not text.strip():
+            gone.append({"url": url, "claim": item.get("claim", ""), "reason": "not found", "detail": "The page was empty."})
+            continue
+        owned, _, _ = source_belongs([url], lead, pages)
+        identity = lead_identity(lead)
+        about = mentions_lead_company(text, identity)
+        if not owned or not about:
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "not about them",
+                    "detail": "The page that loaded is not about this company.",
+                }
+            )
+            continue
+        company = str((lead or {}).get("company_name") or "")
+        if item.get("claim") and not page_supports_claim(item["claim"], text, company_name=company):
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "not supported",
+                    "detail": "We could not confirm this claim from the page.",
+                }
+            )
+            continue
+        span = story_span(text, item.get("claim", ""), as_of)
+        if not span:
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "date unclear",
+                    "detail": "The story's own date could not be told from the page.",
+                }
+            )
+            continue
+        status = classify_period(span, as_of)
+        if status != "recent":
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "expired",
+                    "detail": f"The page now dates this {span[0].isoformat()}, which is not within 12 months.",
+                }
+            )
+            continue
+        confirmed = span[0].isoformat() if span[0] == span[1] else f"{span[0].isoformat()} to {span[1].isoformat()}"
+        kept.append(
+            {
+                "url": url,
+                "claim": item.get("claim", ""),
+                "confirmed_date": span[0].isoformat() if span[0] == span[1] else confirmed,
+                "status": "kept",
+            }
+        )
+    result = {"kept": kept, "gone": gone}
+    logger.info("Rechecked earlier links: %s", result)
+    return result
+
+
+REPORTING_RE = re.compile(
+    r"^(?:confirm(?:s|ed|ing)?|announc(?:e|es|ed|ing|ement)|report(?:s|ed|ing)?|said|says)$",
+    re.IGNORECASE,
+)
+ARTICLE_OR_PREP = {
+    "a", "an", "the", "its", "their", "our", "his", "her", "this", "that",
+    "in", "on", "at", "of", "for", "to", "from", "across", "by", "with", "into",
+}
+FIGURE_RE = re.compile(
+    r"[₦$€£]\s*\d[\d,.]*(?:\s*(?:m|bn|b|million|billion))?|\b\d{2,}\b",
+    re.IGNORECASE,
+)
+NAME_RE = re.compile(r"\b([A-Z][A-Za-z'-]{2,})\b")
+WORD_RE = re.compile(r"[A-Za-z][A-Za-z'-]*")
+
+
+def _stem(word: str) -> str:
+    for suffix in ("ing", "ed", "es", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)]
+    return word
+
+
+def _page_forms(page: str) -> set[str]:
+    words = set(normalize_text(page).split())
+    return words | {_stem(word) for word in words}
+
+
+def _company_tokens(company_name: str, claim: str) -> set[str]:
+    found = {normalize_text(token) for token in WORD_RE.findall(company_name or "") if len(token) >= 3}
+    if found:
+        return found
+    leading = []
+    for raw in WORD_RE.findall(claim or ""):
+        if raw[0].isupper():
+            leading.append(normalize_text(raw))
+            continue
+        break
+    return {token for token in leading if len(token) >= 3}
+
+
+def _claim_names(claim: str, company: set[str]) -> list[str]:
+    names = []
+    for raw in NAME_RE.findall(claim or ""):
+        plain = normalize_text(raw)
+        if plain and plain not in company and _stem(plain) not in company:
+            names.append(plain)
+    return names
+
+
+def _is_verb(word: str) -> bool:
+    lower = word.lower()
+    return bool(re.search(r"(?:ing|ed|es)$", lower) or (lower.endswith("s") and len(lower) >= 5))
+
+
+def _action_and_object(claim: str, company: set[str]) -> tuple[str, str] | None:
+    words = WORD_RE.findall(claim or "")
+    action = ""
+    action_at = -1
+    for index, raw in enumerate(words):
+        plain = raw.lower()
+        if plain in company:
+            continue
+        if REPORTING_RE.match(plain):
+            continue
+        if _is_verb(plain):
+            action = plain
+            action_at = index
+            break
+    if not action:
+        return None
+    after = words[action_at + 1 :]
+    phrase: list[str] = []
+    for raw in after:
+        plain = raw.lower()
+        if plain in {"in", "on", "at", "from", "across"}:
+            break
+        if raw[0].isupper() or plain in ARTICLE_OR_PREP or plain in company:
+            continue
+        if REPORTING_RE.match(plain) or _is_verb(plain):
+            continue
+        phrase.append(plain)
+    if not phrase:
+        before = []
+        for raw in words[:action_at]:
+            plain = raw.lower()
+            if raw[0].isupper() or plain in ARTICLE_OR_PREP or plain in company:
+                continue
+            before.append(plain)
+        phrase = before
+    if not phrase:
+        return None
+    return action, phrase[-1]
+
+
+def page_supports_claim(claim: str, page: str, company_name: str = "") -> bool:
+    """Whether the opened page actually supports the saved claim."""
+    haystack = normalize_text(page)
+    page_forms = _page_forms(page)
+    figures = {normalize_text(item) for item in FIGURE_RE.findall(claim or "")}
+    if figures and not all(
+        figure in haystack or figure.replace(" ", "") in haystack.replace(" ", "") for figure in figures
+    ):
+        return False
+    company = _company_tokens(company_name, claim)
+    names = _claim_names(claim, company)
+    if names and not any(name in page_forms or _stem(name) in page_forms for name in names):
+        return False
+    parsed = _action_and_object(claim, company)
+    if not parsed:
+        # No action or object we can check, so we cannot confirm the claim.
+        wanted = distinctive_tokens(claim)
+        if not wanted and not figures:
+            return bool((claim or "").strip()) and normalize_text(claim) in haystack
+        return False
+    action, thing = parsed
+    if _stem(action) not in page_forms and action not in page_forms:
+        return False
+    if thing not in page_forms and _stem(thing) not in page_forms:
+        return False
+    return True
+
+
+def story_span(text: str, claim: str, today: date) -> tuple[date, date] | None:
+    """The date of the story itself, not a header, footer, or the day the page was viewed."""
+    body = _without_chrome(text, today)
+    passage = _claim_passage(body, claim) or body
+    days = {day for _, found in written_days(passage, today) for day in found if day != today}
+    if len(days) == 1:
+        day = next(iter(days))
+        return day, day
+    if len(days) > 1:
+        return None
+    span = parse_as_of_period(passage)
+    if span and span[0] != today:
+        return span
+    return None
+
+
+def merge_rechecked_signals(existing: str, kept: list[dict[str, str]]) -> str:
+    """Add kept recheck lines, skipping any URL or claim already present."""
+    lines = [line for line in (existing or "").splitlines() if line.strip()]
+    seen = " ".join(lines).lower()
+    for item in kept or []:
+        url = str(item.get("url") or "")
+        claim = str(item.get("claim") or "Earlier news")
+        date_ = str(item.get("confirmed_date") or "")
+        if not url or not date_:
+            continue
+        if url.lower() in seen or claim.lower() in seen:
+            continue
+        line = f"- {claim} [date: {date_}] [source: {url}]"
+        lines.append(line)
+        seen += " " + line.lower()
+    return "\n".join(lines)
+
+
+def _without_chrome(text: str, today: date) -> str:
+    cleaned = text or ""
+    cleaned = re.sub(
+        rf"\b(?:today is|as of)\s+\d{{1,2}}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+(?:19|20)\d{{2}}\b\.?",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    lines = []
+    for line in cleaned.splitlines() or [cleaned]:
+        plain = line.strip()
+        if re.fullmatch(rf"{today.day}\s+{today:%B}\s+{today.year}\.?", plain, re.IGNORECASE):
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _claim_passage(text: str, claim: str) -> str:
+    tokens = distinctive_tokens(claim)
+    if not tokens:
+        return text
+    sentences = [item.strip() for item in re.split(r"(?<=[.?!])\s+|\n+| / ", text or "") if item.strip()]
+    hits = [sentence for sentence in sentences if tokens & set(normalize_text(sentence).split())]
+    if not hits:
+        return ""
+    found = []
+    for index, sentence in enumerate(sentences):
+        if sentence not in hits or _related_line(sentence):
+            continue
+        found.append(sentence)
+        nxt = sentences[index + 1] if index + 1 < len(sentences) else ""
+        # A date or published line can date this story. A related story cannot.
+        if nxt and not _related_line(nxt) and (
+            re.search(r"\b(?:published|posted|dated)\b", nxt, re.IGNORECASE) or _date_only(nxt)
+        ):
+            found.append(nxt)
+    return " ".join(dict.fromkeys(found))
+
+
+def _related_line(sentence: str) -> bool:
+    return bool(re.match(r"^\W*(?:related|other stories|more from|see also)\b", sentence or "", re.IGNORECASE))
+
+
+def _date_only(sentence: str) -> bool:
+    plain = re.sub(r"[^\w\s]", " ", sentence or "")
+    plain = re.sub(r"\s+", " ", plain).strip()
+    return bool(plain) and bool(parse_as_of_period(sentence)) and len(plain.split()) <= 4
 

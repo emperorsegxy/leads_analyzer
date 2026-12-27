@@ -98,6 +98,8 @@ operational_pain_task:
     The report's "What Their Website Shows" section lists what their own
     pages have. It isn't everything on the site, so never build a pain on
     something being missing, thin or not found there. Those are removed.
+    A page that couldn't be opened says nothing about the company and is
+    not evidence. Do not build a pain on an unreadable page.
 
     SIGNAL RECENCY
     {recency_notes}
@@ -187,6 +189,8 @@ strategic_pain_task:
     The report's "What Their Website Shows" section lists what their own
     pages have. It isn't everything on the site, so never build a pain on
     something being missing, thin or not found there. Those are removed.
+    A page that couldn't be opened says nothing about the company and is
+    not evidence. Do not build a challenge on an unreadable page.
 
     SIGNAL RECENCY
     {recency_notes}

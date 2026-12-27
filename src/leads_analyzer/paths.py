@@ -30,6 +30,8 @@ _workspace = PROJECT_ROOT
 RUN_OUTPUT_FILES = (
     "research_report.md",
     "recent_signals.md",
+    "own_search.json",
+    "recheck_links.json",
     "qualification_report.md",
     "pain_points_report.md",
     "pain_priority_map.md",
@@ -55,6 +57,7 @@ LEAD_PAYLOAD_FIELDS = (
     "recent_signals",
     "notes",
     "threshold",
+    "recheck_links",
 )
 
 

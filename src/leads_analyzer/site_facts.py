@@ -123,9 +123,21 @@ MAYBE_RE = re.compile(r"\b(?:if|when|whether|suppose)\b|\?\s*$", re.IGNORECASE)
 ELSEWHERE_RE = re.compile(r"\b(?:google|search(?:es)?|results?)\b", re.IGNORECASE)
 
 
+OLD_PROOF_RE = re.compile(
+    r"\bnothing recent(?:\s+to\s+(?:validate|go on|show|see|check))?\b"
+    r"|\b(?:buyers?|customers?|clients?) (?:have|has) nothing recent\b"
+    r"|\b(?:(?:six|seven|eight|nine|ten)|[3-9]|\d{2,})[- ]year[- ]old "
+    r"(?:proof|testimonials?|reviews?|case stud(?:y|ies)|photos?|work)\b"
+    r"|\boutdated proof\b",
+    re.IGNORECASE,
+)
+
+
 def says_missing(text: str, before: str = "") -> bool:
     """Whether a sentence says or hints that something isn't on a company's website."""
     plain = re.sub(r"[’‘]", "'", text)
+    if OLD_PROOF_RE.search(plain):
+        return True
     if not ABSENT_RE.search(plain):
         return False
     topic = any(item.in_email.search(plain) for item in TOPICS)

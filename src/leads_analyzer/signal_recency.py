@@ -42,6 +42,17 @@ FOUNDED_BACKGROUND_RE = re.compile(
     re.IGNORECASE,
 )
 TABLE_ROW_RE = re.compile(r"^\s*\|.+\|\s*$")
+# Being unfunded, or having no funding rounds, is a background fact, not news.
+FUNDING_ABSENCE_RE = re.compile(
+    r"\b(?:unfunded|no (?:recent |new |public |known )?(?:funding|investment) rounds?|"
+    r"no recent funding|without (?:a |any )?(?:recent )?funding(?: rounds?)?)\b",
+    re.IGNORECASE,
+)
+REAL_FUNDING_NEWS_RE = re.compile(
+    r"\b(?:raised|raises|raising|secured|closed|announced)\b.{0,40}\b(?:funding|round|investment)\b"
+    r"|\b(?:funding|investment) round\b.{0,20}\b(?:raised|closed|announced)\b",
+    re.IGNORECASE,
+)
 # "No reputation trigger observed", "None found". Looking and finding nothing isn't news.
 FOUND_NOTHING_RE = re.compile(
     r"^\W*(?:there (?:is|are|was|were|has been|have been) )?(?:"
@@ -437,8 +448,23 @@ def looks_like_inference_signal(text: str) -> bool:
     return bool(INFERENCE_TAG_RE.search(text or ""))
 
 
+def _funding_absence_only(text: str) -> bool:
+    """True when the line is only about missing funding, not about something that happened."""
+    if not FUNDING_ABSENCE_RE.search(text or ""):
+        return False
+    remainder = FUNDING_ABSENCE_RE.sub(" ", text or "")
+    if REAL_FUNDING_NEWS_RE.search(text or "") or looks_like_event_line(remainder):
+        return False
+    if re.search(r"[₦$€£]\s*\d|\b\d+\s*(?:staff|employees|people)\b", remainder, re.IGNORECASE):
+        return False
+    return True
+
+
 def says_nothing_was_found(text: str) -> bool:
-    return bool(FOUND_NOTHING_RE.match(re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", text or "")))
+    plain = re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", text or "")
+    if FOUND_NOTHING_RE.match(plain):
+        return True
+    return _funding_absence_only(plain)
 
 
 def drop_empty_findings(signals: str) -> str:
