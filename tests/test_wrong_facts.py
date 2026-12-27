@@ -7,10 +7,10 @@ from leads_analyzer.email_dates import ClaimMemory, email_date_issues
 from leads_analyzer.event_details import event_detail_issues, strip_event_details
 from leads_analyzer.evidence import report_for_downstream
 from leads_analyzer.pages_read import Outline, PagesRead
-from leads_analyzer.pipeline_logic import ALL_EMAIL_CRITERIA
+from leads_analyzer.pipeline_logic import ALL_EMAIL_CRITERIA, checks_as_judged
 from leads_analyzer.research_quality import UNCONFIRMED_COMPANY, review_research
 from leads_analyzer.signal_recency import email_recency_issues
-from leads_analyzer.source_ownership import OWNED_RE
+from leads_analyzer.source_ownership import OWNED_RE, names_company, posting_account, source_belongs
 
 TODAY = "2026-12-27"
 SITE = "https://harbourgifts.example"
@@ -269,3 +269,158 @@ def test_a_website_banner_does_not_reject_a_good_email():
     )
     assert email_recency_issues(email, signals, report, TODAY, company_name="Harbour Gift Company") == []
     assert email_date_issues(email, signals, report, date(2026, 12, 27), "Harbour Gift Company") == []
+
+
+# ── Review fixes ─────────────────────────────────────────────────────
+
+
+GIFTS = {
+    "company_name": "Harbour Gifts",
+    "company_website": "https://harbourgifts.example",
+    "contact_name": "Ada Obi",
+}
+
+
+def _gifts_review(headline, url="https://news.example/story"):
+    pages = PagesRead()
+    pages.add("https://harbourgifts.example", "Harbour Gifts sells gift boxes. " * 8)
+    pages.add(url, headline)
+    signal = f"- {headline} [date: 2026-12-10] [source: {url}]"
+    report = (
+        "# Harbour Gifts\n## Company Overview\n"
+        "- Harbour Gifts sells gift boxes. [source: https://harbourgifts.example]\n"
+        f"## Service-Relevant Signals\n{signal}\n"
+    )
+    return review_research(report, lead=GIFTS, recent_signals=signal, today=TODAY, pages=pages)
+
+
+def test_news_headlines_that_name_the_lead_are_kept():
+    headlines = [
+        "Harbour Gifts raises $2m seed round",
+        "Harbour Gifts appoints Ada Obi as chief executive",
+        "Harbour Gifts expands to Abuja",
+        "Harbour Gifts opens showroom in Lekki",
+        "harbour gifts raises $2m seed round",
+        "Harbour Gifts Raises $2m Seed Round",
+    ]
+    for headline in headlines:
+        found = _gifts_review(headline, f"https://news.example/{abs(hash(headline))}")
+        assert headline in found.recent_signals, headline
+        assert UNCONFIRMED_COMPANY not in found.recent_signals
+        assert names_company(headline, "Harbour Gifts")
+
+
+def test_a_longer_company_name_is_still_left_out():
+    for headline in (
+        "Harbour Gift Baskets raises $2m seed round",
+        "Harbour Gifts Baskets Ltd raises $2m seed round",
+        "harbour gifts baskets ltd expands to Abuja",
+    ):
+        found = _gifts_review(headline, f"https://news.example/{abs(hash(headline))}")
+        assert headline not in (found.recent_signals or "")
+        assert not names_company(headline, "Harbour Gifts")
+        assert UNCONFIRMED_COMPANY in _left_out(found)
+
+
+def test_posting_account_keeps_names_that_start_with_p_and_reads_linkedin_companies():
+    assert posting_account("https://facebook.com/pearlgifts") == "pearlgifts"
+    assert posting_account("https://facebook.com/pearlgifts/posts/12") == "pearlgifts"
+    assert posting_account("https://www.linkedin.com/company/harbourgifts") == "harbourgifts"
+    assert posting_account("https://linkedin.com/company/harbour-gifts") == "harbour-gifts"
+    assert posting_account("https://instagram.com/p/abc123") == ""
+
+
+def test_an_unread_page_does_not_borrow_another_story_on_the_same_host():
+    pages = PagesRead()
+    pages.add("https://harbourgifts.example", "Harbour Gifts sells gift boxes. " * 8)
+    pages.add("https://news.example/ours", "Harbour Gifts opens showroom in Lekki")
+    owned, _, _ = source_belongs(["https://news.example/rival"], GIFTS, pages)
+    assert not owned
+    signal = "- Harbour Gifts opens a studio [date: 2026-12-10] [source: https://news.example/rival]"
+    report = (
+        "# Harbour Gifts\n## Company Overview\n"
+        "- Harbour Gifts sells gift boxes. [source: https://harbourgifts.example]\n"
+        f"## Service-Relevant Signals\n{signal}\n"
+    )
+    found = review_research(report, lead=GIFTS, recent_signals=signal, today=TODAY, pages=pages)
+    assert "studio" not in (found.recent_signals or "")
+    assert UNCONFIRMED_COMPANY in _left_out(found)
+
+
+def test_only_the_rejected_sentence_stays_blocked_on_later_drafts():
+    report = (
+        "# Harbour Homes\n"
+        "- Harbour Homes makes furniture. [source: https://harbourhomes.example]\n"
+        "- Opened a showroom [date: 2026-12-12]\n"
+    )
+    signal = "- Harbour Homes opened a showroom [date: 2026-12-12] [source: https://harbourhomes.example/news]"
+    draft1 = (
+        "Hi Ada,\n\n"
+        "You opened a showroom on 3 March 2026.\n"
+        "That gives buyers a clearer place to visit.\n"
+        "We help teams follow up after the first enquiry.\n"
+        "Would you be open to a short call next week?\n"
+    )
+    draft2 = (
+        "Hi Ada,\n\n"
+        "You opened a showroom on 12 December 2026.\n"
+        "That gives buyers a clearer place to visit.\n"
+        "We help teams follow up after the first enquiry.\n"
+        "Would you be open to a short call next week?\n"
+    )
+    assert email_date_issues(draft2, signal, report, date(2026, 12, 27), "Harbour Homes") == []
+    memory = ClaimMemory()
+    assert memory.check(draft1, signal, report, date(2026, 12, 27), "Harbour Homes")
+    later = memory.check(draft2, signal, report, date(2026, 12, 27), "Harbour Homes")
+    assert later == []
+    reworded = memory.check(
+        "Your March showroom opening caught my eye this week.",
+        signal, report, date(2026, 12, 27), "Harbour Homes",
+    )
+    assert reworded
+
+
+def test_event_dates_match_across_written_forms():
+    report = (
+        "# Harbour Homes\n"
+        "- Harbour Homes opened a showroom on December 12, 2026 "
+        "[date: 2026-12-12] [source: https://news.example/showroom]\n"
+    )
+    signal = "- Harbour Homes opened a showroom [date: 2026-12-12] [source: https://news.example/showroom]"
+    pages = PagesRead()
+    pages.add("https://news.example/showroom", "Harbour Homes opened a showroom. December 12, 2026")
+    for email in (
+        "You opened a showroom on 12 December.",
+        "You opened a showroom on 12 December 2026.",
+        "You opened a showroom on December 12, 2026.",
+    ):
+        assert event_detail_issues(email, signal, report, pages, date(2026, 12, 27), "Harbour Homes") == []
+    reverse = PagesRead()
+    reverse.add("https://news.example/showroom", "Harbour Homes opened a showroom on 12 December 2026.")
+    reverse_report = (
+        "# Harbour Homes\n"
+        "- Harbour Homes opened a showroom on 12 December 2026 "
+        "[date: 2026-12-12] [source: https://news.example/showroom]\n"
+    )
+    assert event_detail_issues(
+        "You opened a showroom on December 12, 2026.",
+        signal, reverse_report, reverse, date(2026, 12, 27), "Harbour Homes",
+    ) == []
+    wrong = event_detail_issues(
+        "You opened a showroom on 3 March 2026.",
+        signal, report, pages, date(2026, 12, 27), "Harbour Homes",
+    )
+    assert wrong
+
+
+def test_checks_as_judged_is_kept_on_the_check_event():
+    from leads_analyzer.crews.email_validator_crew.email_validator_crew import CriteriaCheck, ValidationResult
+
+    good = CriteriaCheck(verdict="pass", score=8, evidence="e", feedback="")
+    names = [name for name, field in ValidationResult.model_fields.items() if field.annotation is CriteriaCheck]
+    validation = ValidationResult.model_construct(
+        **dict.fromkeys(names, good), verdict="passed", blocking_issues=[], rewrite_direction=""
+    )
+    judged = checks_as_judged(validation)
+    assert set(judged) == set(ALL_EMAIL_CRITERIA)
+    assert judged["grounded"]["verdict"] == "pass" and len(judged) == 9

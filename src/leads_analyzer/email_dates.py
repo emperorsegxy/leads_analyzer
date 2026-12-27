@@ -133,21 +133,39 @@ class ClaimMemory:
             return
         sentences = [item for item in re.split(r"(?<=[.?!])\s+|\n+", email or "") if item.strip()]
         for sentence in sentences or [email]:
+            # Only the sentence that caused the issue is remembered.
+            if not any(sentence.strip() in issue for issue in issues):
+                continue
             key = _claim_key(sentence, today, company_name)
             item = (*key, sentence.strip())
             if item not in self._rejected:
                 self._rejected.append(item)
         self._rejected.sort()
 
-    def reworded_issues(self, email: str, today: date, company_name: str = "") -> list[str]:
+    def reworded_issues(
+        self,
+        email: str,
+        today: date,
+        company_name: str = "",
+        recent_signals: str = "",
+        report: str = "",
+    ) -> list[str]:
         issues = []
         sentences = [item for item in re.split(r"(?<=[.?!])\s+|\n+", email or "") if item.strip()]
         for sentence in sentences:
+            # A sentence whose date now matches the research is never blocked.
+            if (recent_signals or report) and not email_date_issues(
+                sentence, recent_signals, report, today, company_name
+            ):
+                days = set().union(*(found for _, found in written_days(sentence, today)))
+                months = _months(sentence)
+                if days or months:
+                    continue
             months, words = _claim_key(sentence, today, company_name)
             for old_months, old_words, original in self._rejected:
                 shared_words = set(words) & set(old_words)
                 shared_months = set(months) & set(old_months)
-                if shared_words and (shared_months or len(shared_words) >= 2 or "open" in _words(sentence)):
+                if shared_words and (shared_months or len(shared_words) >= 2):
                     issues.append(
                         f"The email repeats a claim that was already rejected: '{sentence.strip()}'. "
                         f"The earlier draft said '{original}'. Use a fact the research gives, or leave it out."
@@ -166,7 +184,7 @@ class ClaimMemory:
     ) -> list[str]:
         issues = email_date_issues(email, recent_signals, report, today, company_name)
         issues += extra or []
-        issues += self.reworded_issues(email, today, company_name)
+        issues += self.reworded_issues(email, today, company_name, recent_signals, report)
         issues = list(dict.fromkeys(issues))
         self.remember(email, issues, today, company_name)
         return issues
