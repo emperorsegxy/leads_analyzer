@@ -22,6 +22,7 @@ from leads_analyzer.pages_read import PagesRead, pages
 from leads_analyzer.search_tool import GuardedSerperTool
 from leads_analyzer.pages_read import written_days
 from leads_analyzer.signal_recency import (
+    PLACE_TOKENS,
     classify_period,
     distinctive_tokens,
     normalize_text,
@@ -372,20 +373,99 @@ def recheck_earlier_links(
     return result
 
 
+LOCAL_PLACES = PLACE_TOKENS | {"lekki", "abuja", "ikeja", "mombasa"}
+PARENT_PLACES = {
+    "lekki": {"lagos", "nigeria"},
+    "lagos": {"nigeria"},
+    "abuja": {"nigeria"},
+    "ikeja": {"lagos", "nigeria"},
+    "nairobi": {"kenya"},
+    "mombasa": {"kenya"},
+    "accra": {"ghana"},
+}
+# opens / opened / opening are the same action. closed is the opposite.
+ACTION_FAMILIES = (
+    {"open", "opens", "opened", "opening"},
+    {"close", "closes", "closed", "closing"},
+    {"hire", "hires", "hired", "hiring"},
+    {"raise", "raises", "raised", "raising"},
+    {"launch", "launches", "launched", "launching"},
+)
+OPPOSITE_ACTIONS = {
+    "open": "close",
+    "opens": "close",
+    "opened": "close",
+    "opening": "close",
+    "close": "open",
+    "closes": "open",
+    "closed": "open",
+    "closing": "open",
+}
+# Extra wording that does not change the fact on the page.
+MINOR_EXTRA = {
+    "retail", "announced", "announces", "announce", "announcement",
+    "outpatient", "company", "store",
+}
+
+
+def _stem(word: str) -> str:
+    for suffix in ("ing", "ed", "es", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[: -len(suffix)]
+    return word
+
+
+def _page_forms(page: str) -> set[str]:
+    words = set(normalize_text(page).split())
+    return words | {_stem(word) for word in words}
+
+
+def _action_family(tokens: set[str]) -> set[str] | None:
+    for family in ACTION_FAMILIES:
+        if tokens & family:
+            return family
+    return None
+
+
+def _place_on_page(place: str, claim_places: set[str], page_forms: set[str]) -> bool:
+    if place in page_forms or _stem(place) in page_forms:
+        return True
+    # Lagos is allowed when the claim also names Lekki and the page has Lekki.
+    return any(place in PARENT_PLACES.get(specific, set()) and specific in page_forms for specific in claim_places)
+
+
 def page_supports_claim(claim: str, page: str) -> bool:
     """Whether the opened page actually supports the saved claim."""
     wanted = distinctive_tokens(claim)
     figures = set(re.findall(r"[₦$€£]\s*\d[\d,.]*\s*(?:m|bn|million|billion)?", claim or "", re.IGNORECASE))
     haystack = normalize_text(page)
+    page_forms = _page_forms(page)
     if figures and not any(normalize_text(figure) in haystack or figure.lower() in (page or "").lower() for figure in figures):
         return False
     if not wanted and not figures:
         return bool((claim or "").strip()) and normalize_text(claim) in haystack
-    hits = {token for token in wanted if token in haystack.split() or token in haystack}
     if figures and not wanted:
         return True
-    # Every distinctive word in the claim has to be on the page, including the action.
-    return bool(wanted) and hits == wanted
+    claim_places = {token for token in wanted if token in LOCAL_PLACES}
+    if any(not _place_on_page(place, claim_places, page_forms) for place in claim_places):
+        return False
+    claim_action = _action_family(wanted)
+    if claim_action:
+        if not any(form in page_forms or _stem(form) in page_forms for form in claim_action):
+            return False
+        opposite = _action_family({OPPOSITE_ACTIONS[form] for form in claim_action if form in OPPOSITE_ACTIONS})
+        page_has_claim_action = any(form in page_forms or _stem(form) in page_forms for form in claim_action)
+        page_has_opposite = bool(opposite) and any(form in page_forms or _stem(form) in page_forms for form in opposite)
+        if page_has_opposite and not page_has_claim_action:
+            return False
+    hits = {
+        token
+        for token in wanted
+        if token in page_forms or _stem(token) in page_forms or token in MINOR_EXTRA or token in claim_places
+    }
+    missing = wanted - hits
+    # Different forms of the same word count, and a minor extra word may be absent.
+    return bool(wanted) and missing <= MINOR_EXTRA
 
 
 def story_span(text: str, claim: str, today: date) -> tuple[date, date] | None:

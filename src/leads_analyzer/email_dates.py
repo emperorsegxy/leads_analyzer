@@ -8,12 +8,33 @@ import re
 from datetime import date
 
 from leads_analyzer.evidence import report_for_downstream
+from leads_analyzer.figures import figures
 from leads_analyzer.pages_read import MONTHS, written_days
 from leads_analyzer.signal_recency import METADATA_LINE_RE, URL_RE, normalize_text
 from leads_analyzer.site_facts import HEADING as WEBSITE_HEADING
 
-_MONTH_NAME = "|".join(f"{name}[a-z]*" for name in MONTHS)
+# Full names and the usual short forms only. "marketing" is not March, and "maybe" is not May.
+MONTH_FORMS = (
+    r"jan(?:uary)?",
+    r"feb(?:ruary)?",
+    r"mar(?:ch)?",
+    r"apr(?:il)?",
+    r"may",
+    r"june?",
+    r"july?",
+    r"aug(?:ust)?",
+    r"sept?(?:ember)?",
+    r"oct(?:ober)?",
+    r"nov(?:ember)?",
+    r"dec(?:ember)?",
+)
+_MONTH_NAME = "|".join(MONTH_FORMS)
 MONTH_YEAR_RE = re.compile(rf"(?<!\d )(?<!st )(?<!nd )(?<!rd )(?<!th )\b({_MONTH_NAME}) ((?:19|20)\d\d)\b")
+MONTH_WORD_RE = re.compile(rf"^(?:{_MONTH_NAME})$")
+MAY_DATE_RE = re.compile(
+    r"\b(?:\d{1,2}(?:st|nd|rd|th)?\s+may|may\s+\d{1,2}(?:st|nd|rd|th)?|may\s+(?:19|20)\d{2}|"
+    r"(?:in|on|since|from|last|this|of|during|until|till|by|before|after)\s+may)\b"
+)
 ORDINARY = {
     "about", "advert", "after", "before", "been", "date", "dated", "from", "have", "into", "listing", "month", "more",
     "posted", "since", "site", "that", "their", "there", "this", "today", "week", "were", "what", "when", "which", "will",
@@ -37,7 +58,7 @@ def _words(text: str) -> set[str]:
     return {
         _stem(word)
         for word in normalize_text(text).split()
-        if len(word) > 3 and not word.isdigit() and word not in ORDINARY and word[:3] not in MONTHS
+        if len(word) > 3 and not word.isdigit() and word not in ORDINARY and not MONTH_WORD_RE.fullmatch(word)
     }
 
 
@@ -111,15 +132,25 @@ def email_date_issues(email: str, recent_signals: str, report: str, today: date,
     return list(dict.fromkeys(issues))
 
 
-def _claim_key(text: str, today: date, company_name: str = "") -> tuple[tuple[tuple[int, int], ...], tuple[str, ...]]:
-    company = _words(company_name)
-    months = set(_months(text) | {(day.year, day.month) for _, days in written_days(text, today) for day in days})
+def _month_mentioned(text: str, month: int) -> bool:
+    """Whether the text names this month. May counts only when it is clearly a date."""
     plain = normalize_text(text)
-    for index, name in enumerate(MONTHS, start=1):
-        if re.search(rf"\b{name}[a-z]*\b", plain):
-            months.add((today.year, index))
-    words = tuple(sorted((_words(text) - company) - WEAK_EVENT))
-    return tuple(sorted(months)), words
+    if month == 5:
+        return bool(MAY_DATE_RE.search(plain))
+    return bool(re.search(rf"\b{MONTH_FORMS[month - 1]}\b", plain))
+
+
+def _same_figure(detail: str, sentence: str) -> bool:
+    """Whether the sentence repeats the rejected figure itself, not a longer number that contains it."""
+    wanted = figures(detail)
+    if not wanted:
+        return False
+    found = figures(sentence)
+    return any(
+        one.values == other.values and one.money == other.money and one.percent == other.percent
+        for one in wanted
+        for other in found
+    )
 
 
 def _wrong_details(sentence: str, issues: list[str], today: date) -> list[tuple[str, str]]:
@@ -157,15 +188,14 @@ def _still_carries(sentence: str, kind: str, detail: str, today: date) -> bool:
 
         return says_missing(sentence)
     if kind == "figure":
-        return bool(detail) and detail.lower() in sentence.lower()
+        return _same_figure(detail, sentence)
     if kind == "detail":
         return bool(detail) and normalize_text(detail) in plain
     if kind == "date":
         return bool(detail) and detail in plain
     if kind == "month":
         year, month = detail.split("-")
-        month_name = MONTHS[int(month) - 1]
-        if re.search(rf"\b{month_name}[a-z]*\b", plain) and (year in plain or not re.search(r"\b(?:19|20)\d{2}\b", plain)):
+        if _month_mentioned(sentence, int(month)) and (year in plain or not re.search(r"\b(?:19|20)\d{2}\b", plain)):
             return True
         return any(day.year == int(year) and day.month == int(month) for _, days in written_days(sentence, today) for day in days)
     return False

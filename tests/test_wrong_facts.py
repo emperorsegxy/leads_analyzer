@@ -559,6 +559,105 @@ def test_a_corrected_sentence_is_not_blocked_as_a_repeat():
     ) == []
 
 
+def test_ordinary_words_are_not_treated_as_rejected_months():
+    report = "# Harbour Gifts\n- Harbour Gifts opened a showroom in Lekki [date: 2026-12-12]\n"
+    signal = "- Harbour Gifts opened a showroom in Lekki [date: 2026-12-12] [source: https://news.example/showroom]"
+    march = ClaimMemory()
+    assert march.check(
+        "You opened a showroom in Lekki on 3 March 2026.",
+        signal, report, date(2026, 12, 27), "Harbour Gifts",
+    )
+    for sentence in (
+        "Our marketing service brings repeat buyers.",
+        "Most shops in your market lose repeat buyers.",
+        "Better margins start with stock you can see.",
+    ):
+        assert march.check(sentence, signal, report, date(2026, 12, 27), "Harbour Gifts") == [], sentence
+    assert march.check(
+        "Since your Lekki showroom opened in March 2026, orders grew.",
+        signal, report, date(2026, 12, 27), "Harbour Gifts",
+    )
+
+    homes_report = "# Harbour Homes\n- Harbour Homes opened a showroom [date: 2026-12-12]\n"
+    homes_signal = "- Harbour Homes opened a showroom [date: 2026-12-12] [source: https://news.example/homes]"
+    may = ClaimMemory()
+    assert may.check("You opened a showroom on 9 May 2026.", homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes")
+    assert may.check("You may be tracking orders by hand.", homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes") == []
+    assert may.check("Maybe a short call would help?", homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes") == []
+    assert may.check("You opened a showroom in May 2026.", homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes")
+
+    june = ClaimMemory()
+    assert june.check("You opened a showroom on 4 June 2026.", homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes")
+    assert june.check("A junior buyer asked for a quote.", homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes") == []
+
+    september = ClaimMemory()
+    assert september.check(
+        "You opened a showroom on 4 September 2026.", homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes"
+    )
+    assert september.check(
+        "Keep the quotes separate from the invoices.", homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes"
+    ) == []
+
+    clinic_report = "# Northwind Clinics\n- Northwind Clinics opened a ward [date: 2026-11-04]\n"
+    clinic_signal = "- Northwind Clinics opened a ward [date: 2026-11-04] [source: https://news.example/ward]"
+    clinic = ClaimMemory()
+    assert clinic.check("You opened a ward on 8 April 2026.", clinic_signal, clinic_report, date(2026, 12, 27), "Northwind Clinics")
+    assert clinic.check("An apricot display is not a date.", clinic_signal, clinic_report, date(2026, 12, 27), "Northwind Clinics") == []
+    assert clinic.check("The ward opened in April 2026.", clinic_signal, clinic_report, date(2026, 12, 27), "Northwind Clinics")
+
+
+def test_a_repeated_figure_must_be_the_same_whole_figure():
+    report = "# Harbour Gifts\n- Harbour Gifts opened a showroom in Lekki [date: 2026-12-12]\n"
+    signal = "- Harbour Gifts opened a showroom in Lekki [date: 2026-12-12] [source: https://news.example/showroom]"
+    passages = [{"source": "https://harbourgifts.example", "text": "The showroom serves 900 customers. Prices run from ₦5,000 to ₦15,000."}]
+    customers = ClaimMemory()
+    wrong = "Your showroom serves 90 customers."
+    assert customers.check(
+        wrong, signal, report, date(2026, 12, 27), "Harbour Gifts", extra=figure_issues(wrong, passages, report)
+    )
+    right = "900 customers in Lagos"
+    assert figure_issues(right, passages, report) == []
+    assert customers.check(right, signal, report, date(2026, 12, 27), "Harbour Gifts", extra=figure_issues(right, passages, report)) == []
+    again = "The showroom serves 90 customers."
+    assert customers.check(
+        again, signal, report, date(2026, 12, 27), "Harbour Gifts", extra=figure_issues(again, passages, report)
+    )
+
+    prices = ClaimMemory()
+    wrong_price = "A hamper costs ₦15."
+    assert prices.check(
+        wrong_price, signal, report, date(2026, 12, 27), "Harbour Gifts", extra=figure_issues(wrong_price, passages, report)
+    )
+    price_range = "Prices run from ₦5,000 to ₦15,000."
+    assert figure_issues(price_range, passages, report) == []
+    assert prices.check(
+        price_range, signal, report, date(2026, 12, 27), "Harbour Gifts", extra=figure_issues(price_range, passages, report)
+    ) == []
+    assert prices.check(
+        "A hamper costs ₦15.", signal, report, date(2026, 12, 27), "Harbour Gifts",
+        extra=figure_issues("A hamper costs ₦15.", passages, report),
+    )
+
+    clinic_passages = [{"source": "https://northwindclinics.example", "text": "The clinic sees 40 patients."}]
+    clinic_report = "# Northwind Clinics\n- Northwind Clinics opened a ward [date: 2026-11-04]\n"
+    clinic_signal = "- Northwind Clinics opened a ward [date: 2026-11-04] [source: https://news.example/ward]"
+    clinic = ClaimMemory()
+    wrong_count = "The clinic sees 12 patients."
+    assert clinic.check(
+        wrong_count, clinic_signal, clinic_report, date(2026, 12, 27), "Northwind Clinics",
+        extra=figure_issues(wrong_count, clinic_passages, clinic_report),
+    )
+    right_count = "The clinic sees 40 patients."
+    assert clinic.check(
+        right_count, clinic_signal, clinic_report, date(2026, 12, 27), "Northwind Clinics",
+        extra=figure_issues(right_count, clinic_passages, clinic_report),
+    ) == []
+    assert clinic.check(
+        "The clinic sees 12 patients.", clinic_signal, clinic_report, date(2026, 12, 27), "Northwind Clinics",
+        extra=figure_issues("The clinic sees 12 patients.", clinic_passages, clinic_report),
+    )
+
+
 def test_checks_as_judged_is_kept_on_the_check_event():
     from leads_analyzer.crews.email_validator_crew.email_validator_crew import CriteriaCheck, ValidationResult
 
