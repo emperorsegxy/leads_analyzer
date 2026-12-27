@@ -54,9 +54,10 @@ def test_the_same_ghana_claim_reworded_still_breaks_the_loop():
             "'As you deliver across Ghana' isn't in the research",
         ]
     )
+    # Round 4: a shared place may change approach, but it must never stop.
     assert actions[0] == "retry"
     assert actions[1] == "change_approach"
-    assert actions[2] == "stop"
+    assert actions[2] != "stop"
 
 
 def test_northwind_clinics_different_grounded_claims_each_retry():

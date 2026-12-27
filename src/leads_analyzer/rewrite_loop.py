@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from leads_analyzer.pipeline_logic import NO_DATED_REASON
-from leads_analyzer.signal_recency import PLACE_TOKENS, SENTENCE_WORDS, STOPWORDS, distinctive_tokens, normalize_text
+from leads_analyzer.signal_recency import SENTENCE_WORDS, STOPWORDS, distinctive_tokens, normalize_text
 
 TIMING_RE = re.compile(r"\b(?:urgent|urgency|timely|timing|why now|dated reason|recent news)\b", re.IGNORECASE)
 BRIEF_RE = re.compile(r"\b(?:too long|too short|word count|brief)\b", re.IGNORECASE)
@@ -37,8 +37,6 @@ MESSAGE_RE = re.compile(
     re.IGNORECASE,
 )
 NAME_RE = re.compile(r"\b([A-Z][A-Za-z'-]{2,})\b")
-# Places that show up in invented examples and are not already in PLACE_TOKENS.
-LOCAL_PLACES = {"lekki", "abuja", "ikeja", "mombasa", "westside"}
 
 
 @dataclass
@@ -109,21 +107,27 @@ def _stem(word: str) -> str:
     return word
 
 
-def _strong_anchors(text: str) -> set[str]:
-    """Dates, figures, and places that identify the claim."""
+def _company_tokens(*names: str) -> set[str]:
+    found: set[str] = set()
+    for name in names:
+        for token in normalize_text(name or "").split():
+            if len(token) >= 3:
+                found.add(token)
+    return found
+
+
+def _dates_and_figures(text: str) -> set[str]:
     found = {item.lower() for item in MONTH_RE.findall(text or "")}
     for item in FIGURE_RE.findall(text or ""):
         plain = normalize_text(item)
         if plain and not re.fullmatch(r"(?:19|20)\d{2}", plain):
             found.add(plain)
-    tokens = distinctive_tokens(text)
-    found.update(token for token in tokens if token in PLACE_TOKENS or token in LOCAL_PLACES)
     return found
 
 
-def _names(text: str) -> set[str]:
+def _names(text: str, ignore: set[str] | None = None) -> set[str]:
     found = set()
-    places = PLACE_TOKENS | LOCAL_PLACES
+    skip = ignore or set()
     months = {item.lower() for item in MONTH_RE.findall(text or "")}
     for name in NAME_RE.findall(text or ""):
         plain = normalize_text(name)
@@ -132,28 +136,41 @@ def _names(text: str) -> set[str]:
             and len(plain) >= 4
             and plain not in SENTENCE_WORDS
             and plain not in STOPWORDS
-            and plain not in places
             and plain not in months
+            and plain not in skip
+            and _stem(plain) not in skip
         ):
             found.add(plain)
     return found
 
 
-def rejection_signature(reason: str, claim: str = "") -> tuple[Any, ...]:
+def rejection_signature(
+    reason: str,
+    claim: str = "",
+    company_name: str = "",
+    sender_company: str = "",
+) -> tuple[Any, ...]:
     """What the rejection is about: the quoted claim and its date, figure, place, or name."""
     text = _claim_text(reason, claim)
+    ignore = _company_tokens(company_name, sender_company)
     checks = tuple(sorted({re.sub(r"[ _]+", "_", item.lower()) for item in CHECK_RE.findall(reason or "")}))
     if not checks and TIMING_RE.search(reason or ""):
         checks = ("urgent",)
     figures = tuple(sorted({normalize_text(item) for item in FIGURE_RE.findall(text)}))
     months = tuple(sorted({item.lower() for item in MONTH_RE.findall(text)}))
-    words = tuple(sorted(token for token in distinctive_tokens(text) if token not in SENTENCE_WORDS))
+    words = tuple(
+        sorted(
+            _stem(token)
+            for token in distinctive_tokens(text)
+            if token not in SENTENCE_WORDS and token not in ignore and _stem(token) not in ignore
+        )
+    )
     # A bare year appears in many dates, so it does not by itself make two claims the same.
     years = {item for item in figures if re.fullmatch(r"(?:19|20)\d{2}", item)}
-    subject = tuple(sorted((set(months) | set(words) | set(figures)) - years))
-    strong = tuple(sorted(_strong_anchors(text) - years))
-    names = tuple(sorted(_names(text)))
-    return (checks, figures, subject, strong, names)
+    subject = tuple(sorted((set(months) | set(words) | set(figures)) - years - ignore))
+    dated = tuple(sorted(_dates_and_figures(text) - years))
+    names = tuple(sorted(_names(text, ignore)))
+    return (checks, figures, subject, dated, names, words)
 
 
 def rejection_reason(validation: Any, issues: list[str] | None = None) -> str:
@@ -176,33 +193,62 @@ def timing_problem(reason: str, validation: Any = None) -> bool:
     return str(getattr(urgent, "verdict", "") or "").lower() == "fail"
 
 
-def _mostly_match(left: set[str], right: set[str]) -> bool:
+def _mostly_same_words(left: set[str], right: set[str]) -> bool:
     if not left or not right:
         return False
     shared = left & right
-    return bool(shared) and len(shared) * 2 > len(left) and len(shared) * 2 > len(right)
+    smaller = min(len(left), len(right))
+    return len(shared) >= 2 and len(shared) * 2 > smaller
 
 
-def _same_problem(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
+def _checks_match(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
     if not left or not right:
         return False
-    if left[0] and right[0] and left[0] != right[0]:
-        return False
-    if left[1] and right[1] and left[1] != right[1]:
-        return False
-    left_strong = set(left[3]) if len(left) > 3 else set()
-    right_strong = set(right[3]) if len(right) > 3 else set()
+    if left[0] and right[0]:
+        return left[0] == right[0]
+    return left[0] == right[0]
+
+
+def _same_date_or_figure(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
+    left_dated = set(left[3]) if len(left) > 3 else set()
+    right_dated = set(right[3]) if len(right) > 3 else set()
+    return bool(left_dated and right_dated and (left_dated & right_dated))
+
+
+def _same_words(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
+    left_words = set(left[5]) if len(left) > 5 else {_stem(token) for token in left[2]}
+    right_words = set(right[5]) if len(right) > 5 else {_stem(token) for token in right[2]}
+    return _mostly_same_words(left_words, right_words)
+
+
+def _shared_place_or_name(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
     left_names = set(left[4]) if len(left) > 4 else set()
     right_names = set(right[4]) if len(right) > 4 else set()
-    left_words = {_stem(token) for token in left[2]}
-    right_words = {_stem(token) for token in right[2]}
-    # Prefer the date, figure, or place when either claim has one.
-    if left_strong or right_strong:
-        return bool(left_strong and right_strong and (left_strong & right_strong))
-    if left_names or right_names:
-        return bool(left_names and right_names and (left_names & right_names))
-    # Without an anchor, one shared ordinary word is not enough.
-    return _mostly_match(left_words, right_words)
+    return bool(left_names and right_names and (left_names & right_names))
+
+
+def _same_repeat(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
+    if not left or not right or not _checks_match(left, right):
+        return False
+    return _same_date_or_figure(left, right) or _same_words(left, right) or _shared_place_or_name(left, right)
+
+
+def _same_enough_to_stop(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
+    if not left or not right or not _checks_match(left, right):
+        return False
+    # A shared place or name alone is never enough to stop.
+    return _same_date_or_figure(left, right) or _same_words(left, right)
+
+
+def _check_streak(history: list[Any], signature: tuple[Any, ...]) -> int:
+    streak = 1
+    for item in reversed(history):
+        previous = item.signature if isinstance(item, RewriteStep) else ()
+        if previous and _checks_match(previous, signature) and (previous[0] or signature[0]):
+            streak += 1
+            continue
+        break
+    return streak
 
 
 def next_rewrite_step(
@@ -211,23 +257,32 @@ def next_rewrite_step(
     *,
     timing: bool,
     claim: str = "",
+    company_name: str = "",
+    sender_company: str = "",
 ) -> RewriteStep:
-    signature = rejection_signature(reason, claim)
+    signature = rejection_signature(reason, claim, company_name, sender_company)
     previous = history[-1] if history else None
     previous_sig = (
         previous.signature
         if isinstance(previous, RewriteStep) and previous.signature
-        else rejection_signature(previous.reason if isinstance(previous, RewriteStep) else str(previous or ""), claim)
+        else rejection_signature(
+            previous.reason if isinstance(previous, RewriteStep) else str(previous or ""),
+            claim,
+            company_name,
+            sender_company,
+        )
         if previous
         else ()
     )
-    same_twice = bool(previous) and (
-        (isinstance(previous, RewriteStep) and previous.reason == reason) or _same_problem(previous_sig, signature)
+    same_reason = isinstance(previous, RewriteStep) and previous.reason == reason
+    same_twice = bool(previous) and (same_reason or _same_repeat(previous_sig, signature))
+    changed_this = any(
+        isinstance(item, RewriteStep)
+        and item.action == "change_approach"
+        and (item.reason == reason or _same_repeat(item.signature, signature))
+        for item in history
     )
-    changed = any(
-        (item.action if isinstance(item, RewriteStep) else "") == "change_approach" for item in history
-    )
-    if same_twice and changed:
+    if _check_streak(history, signature) >= 5:
         if timing:
             return RewriteStep(
                 "drop_timing",
@@ -238,10 +293,27 @@ def next_rewrite_step(
         return RewriteStep(
             "stop",
             reason,
-            "The same rejection came back after a change of approach. Keep the best draft and show its failures.",
+            "The same check failed five drafts in a row. Keep the best draft and show its failures.",
             passed=False,
             signature=signature,
         )
+    if same_twice and changed_this:
+        if timing:
+            return RewriteStep(
+                "drop_timing",
+                reason,
+                f"Drop the why-now claim. {NO_DATED_REASON} Stop using {claim or 'that timing claim'}.",
+                signature=signature,
+            )
+        if same_reason or _same_enough_to_stop(previous_sig, signature):
+            return RewriteStep(
+                "stop",
+                reason,
+                "The same rejection came back after a change of approach. Keep the best draft and show its failures.",
+                passed=False,
+                signature=signature,
+            )
+        return RewriteStep("retry", reason, "", signature=signature)
     if same_twice:
         target = claim or "that signal or claim"
         return RewriteStep(

@@ -22,7 +22,6 @@ from leads_analyzer.pages_read import PagesRead, pages
 from leads_analyzer.search_tool import GuardedSerperTool
 from leads_analyzer.pages_read import written_days
 from leads_analyzer.signal_recency import (
-    PLACE_TOKENS,
     classify_period,
     distinctive_tokens,
     normalize_text,
@@ -327,13 +326,14 @@ def recheck_earlier_links(
                 }
             )
             continue
-        if item.get("claim") and not page_supports_claim(item["claim"], text):
+        company = str((lead or {}).get("company_name") or "")
+        if item.get("claim") and not page_supports_claim(item["claim"], text, company_name=company):
             gone.append(
                 {
                     "url": url,
                     "claim": item.get("claim", ""),
                     "reason": "not supported",
-                    "detail": "The page that loaded does not support this claim.",
+                    "detail": "We could not confirm this claim from the page.",
                 }
             )
             continue
@@ -373,44 +373,25 @@ def recheck_earlier_links(
     return result
 
 
-LOCAL_PLACES = PLACE_TOKENS | {"lekki", "abuja", "ikeja", "mombasa"}
-PARENT_PLACES = {
-    "lekki": {"lagos", "nigeria"},
-    "lagos": {"nigeria"},
-    "abuja": {"nigeria"},
-    "ikeja": {"lagos", "nigeria"},
-    "nairobi": {"kenya"},
-    "mombasa": {"kenya"},
-    "accra": {"ghana"},
-}
-# opens / opened / opening are the same action. closed is the opposite.
-ACTION_FAMILIES = (
-    {"open", "opens", "opened", "opening"},
-    {"close", "closes", "closed", "closing"},
-    {"hire", "hires", "hired", "hiring"},
-    {"raise", "raises", "raised", "raising"},
-    {"launch", "launches", "launched", "launching"},
+REPORTING_RE = re.compile(
+    r"^(?:confirm(?:s|ed|ing)?|announc(?:e|es|ed|ing|ement)|report(?:s|ed|ing)?|said|says)$",
+    re.IGNORECASE,
 )
-OPPOSITE_ACTIONS = {
-    "open": "close",
-    "opens": "close",
-    "opened": "close",
-    "opening": "close",
-    "close": "open",
-    "closes": "open",
-    "closed": "open",
-    "closing": "open",
+ARTICLE_OR_PREP = {
+    "a", "an", "the", "its", "their", "our", "his", "her", "this", "that",
+    "in", "on", "at", "of", "for", "to", "from", "across", "by", "with", "into",
 }
-# Extra wording that does not change the fact on the page.
-MINOR_EXTRA = {
-    "retail", "announced", "announces", "announce", "announcement",
-    "outpatient", "company", "store",
-}
+FIGURE_RE = re.compile(
+    r"[₦$€£]\s*\d[\d,.]*(?:\s*(?:m|bn|b|million|billion))?|\b\d{2,}\b",
+    re.IGNORECASE,
+)
+NAME_RE = re.compile(r"\b([A-Z][A-Za-z'-]{2,})\b")
+WORD_RE = re.compile(r"[A-Za-z][A-Za-z'-]*")
 
 
 def _stem(word: str) -> str:
     for suffix in ("ing", "ed", "es", "s"):
-        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
             return word[: -len(suffix)]
     return word
 
@@ -420,52 +401,99 @@ def _page_forms(page: str) -> set[str]:
     return words | {_stem(word) for word in words}
 
 
-def _action_family(tokens: set[str]) -> set[str] | None:
-    for family in ACTION_FAMILIES:
-        if tokens & family:
-            return family
-    return None
+def _company_tokens(company_name: str, claim: str) -> set[str]:
+    found = {normalize_text(token) for token in WORD_RE.findall(company_name or "") if len(token) >= 3}
+    if found:
+        return found
+    leading = []
+    for raw in WORD_RE.findall(claim or ""):
+        if raw[0].isupper():
+            leading.append(normalize_text(raw))
+            continue
+        break
+    return {token for token in leading if len(token) >= 3}
 
 
-def _place_on_page(place: str, claim_places: set[str], page_forms: set[str]) -> bool:
-    if place in page_forms or _stem(place) in page_forms:
-        return True
-    # Lagos is allowed when the claim also names Lekki and the page has Lekki.
-    return any(place in PARENT_PLACES.get(specific, set()) and specific in page_forms for specific in claim_places)
+def _claim_names(claim: str, company: set[str]) -> list[str]:
+    names = []
+    for raw in NAME_RE.findall(claim or ""):
+        plain = normalize_text(raw)
+        if plain and plain not in company and _stem(plain) not in company:
+            names.append(plain)
+    return names
 
 
-def page_supports_claim(claim: str, page: str) -> bool:
+def _is_verb(word: str) -> bool:
+    lower = word.lower()
+    return bool(re.search(r"(?:ing|ed|es)$", lower) or (lower.endswith("s") and len(lower) >= 5))
+
+
+def _action_and_object(claim: str, company: set[str]) -> tuple[str, str] | None:
+    words = WORD_RE.findall(claim or "")
+    action = ""
+    action_at = -1
+    for index, raw in enumerate(words):
+        plain = raw.lower()
+        if plain in company:
+            continue
+        if REPORTING_RE.match(plain):
+            continue
+        if _is_verb(plain):
+            action = plain
+            action_at = index
+            break
+    if not action:
+        return None
+    after = words[action_at + 1 :]
+    phrase: list[str] = []
+    for raw in after:
+        plain = raw.lower()
+        if plain in {"in", "on", "at", "from", "across"}:
+            break
+        if raw[0].isupper() or plain in ARTICLE_OR_PREP or plain in company:
+            continue
+        if REPORTING_RE.match(plain) or _is_verb(plain):
+            continue
+        phrase.append(plain)
+    if not phrase:
+        before = []
+        for raw in words[:action_at]:
+            plain = raw.lower()
+            if raw[0].isupper() or plain in ARTICLE_OR_PREP or plain in company:
+                continue
+            before.append(plain)
+        phrase = before
+    if not phrase:
+        return None
+    return action, phrase[-1]
+
+
+def page_supports_claim(claim: str, page: str, company_name: str = "") -> bool:
     """Whether the opened page actually supports the saved claim."""
-    wanted = distinctive_tokens(claim)
-    figures = set(re.findall(r"[₦$€£]\s*\d[\d,.]*\s*(?:m|bn|million|billion)?", claim or "", re.IGNORECASE))
     haystack = normalize_text(page)
     page_forms = _page_forms(page)
-    if figures and not any(normalize_text(figure) in haystack or figure.lower() in (page or "").lower() for figure in figures):
+    figures = {normalize_text(item) for item in FIGURE_RE.findall(claim or "")}
+    if figures and not all(
+        figure in haystack or figure.replace(" ", "") in haystack.replace(" ", "") for figure in figures
+    ):
         return False
-    if not wanted and not figures:
-        return bool((claim or "").strip()) and normalize_text(claim) in haystack
-    if figures and not wanted:
-        return True
-    claim_places = {token for token in wanted if token in LOCAL_PLACES}
-    if any(not _place_on_page(place, claim_places, page_forms) for place in claim_places):
+    company = _company_tokens(company_name, claim)
+    names = _claim_names(claim, company)
+    if names and not any(name in page_forms or _stem(name) in page_forms for name in names):
         return False
-    claim_action = _action_family(wanted)
-    if claim_action:
-        if not any(form in page_forms or _stem(form) in page_forms for form in claim_action):
-            return False
-        opposite = _action_family({OPPOSITE_ACTIONS[form] for form in claim_action if form in OPPOSITE_ACTIONS})
-        page_has_claim_action = any(form in page_forms or _stem(form) in page_forms for form in claim_action)
-        page_has_opposite = bool(opposite) and any(form in page_forms or _stem(form) in page_forms for form in opposite)
-        if page_has_opposite and not page_has_claim_action:
-            return False
-    hits = {
-        token
-        for token in wanted
-        if token in page_forms or _stem(token) in page_forms or token in MINOR_EXTRA or token in claim_places
-    }
-    missing = wanted - hits
-    # Different forms of the same word count, and a minor extra word may be absent.
-    return bool(wanted) and missing <= MINOR_EXTRA
+    parsed = _action_and_object(claim, company)
+    if not parsed:
+        # No action or object we can check, so we cannot confirm the claim.
+        wanted = distinctive_tokens(claim)
+        if not wanted and not figures:
+            return bool((claim or "").strip()) and normalize_text(claim) in haystack
+        return False
+    action, thing = parsed
+    if _stem(action) not in page_forms and action not in page_forms:
+        return False
+    if thing not in page_forms and _stem(thing) not in page_forms:
+        return False
+    return True
 
 
 def story_span(text: str, claim: str, today: date) -> tuple[date, date] | None:
