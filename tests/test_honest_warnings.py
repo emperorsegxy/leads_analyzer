@@ -49,8 +49,16 @@ def test_two_sources_are_named_when_nobody_typed_a_year():
 
 
 def test_a_year_somebody_typed_still_warns():
-    result = review("- Year founded: lead input `2015` vs research `2019`", notes="Trading since 2015")
-    assert "lead input `2015` vs research `2019`" in result.fact_conflicts
+    pages = PagesRead()
+    pages.add(f"{SITE}/about", "Harbour Gifts, Lekki, Lagos. We started off at our store in 2018.")
+    result = review(
+        "- Year founded: lead input `2015` vs research `2018`",
+        notes="Trading since 2015",
+        pages=pages,
+        founded=f"- **Year founded:** 2018 [source: {SITE}/about]",
+    )
+    assert "lead input `2015` vs research `2018`" in result.fact_conflicts
+    assert f"{SITE}/about" in result.fact_conflicts
 
 
 def test_about_a_year_allows_one_either_side():

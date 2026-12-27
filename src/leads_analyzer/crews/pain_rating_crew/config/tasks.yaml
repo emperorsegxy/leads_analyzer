@@ -58,6 +58,7 @@ pain_severity_task:
   expected_output: >
     A rated list covering every operational and strategic pain point.
     For each pain:
+    - id: the pain's id (copied exactly from input, such as pain_1)
     - pain: the description (copied exactly from input)
     - category: operational or strategic
     - severity: X/10 — one-sentence evidence
@@ -130,6 +131,7 @@ service_opportunity_task:
   expected_output: >
     A rated list covering every operational and strategic pain point.
     For each pain:
+    - id: the pain's id (copied exactly from input, such as pain_1)
     - pain: the description (copied exactly from input)
     - category: operational or strategic
     - matching_services: list of service names from our catalogue (or
@@ -165,7 +167,7 @@ pain_priority_task:
     lead-input figure.
 
     FOR EVERY PAIN
-    1. Copy its six scores exactly as the two analysts gave them:
+    1. Copy its id and six scores exactly as the two analysts gave them:
        severity, urgency, cost_of_inaction, service_fit, addressability
        and competitive_advantage. Do not adjust, average or round them.
        If the wording of a pain differs slightly between the analysts, it
@@ -186,7 +188,7 @@ pain_priority_task:
   expected_output: >
     A complete PainScores with:
     - pains: every operational and strategic pain point, each with its
-      description, category, six scores, matching_services, opening_case,
+      id, description, category, six scores, matching_services, opening_case,
       worth_opening_with, defer_reason and conversation_note
     - strategic_note: 1-2 sentences on the overall pattern across this
       lead's pain landscape and what it tells us about their buying

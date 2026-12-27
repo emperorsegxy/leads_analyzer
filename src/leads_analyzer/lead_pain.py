@@ -60,6 +60,7 @@ def _rate(pain: ScoredPain, catalogue: str) -> RatedPain:
     impact = _average(pain.severity, pain.urgency, pain.cost_of_inaction)
     opportunity = _average(pain.service_fit, pain.addressability, pain.competitive_advantage)
     return RatedPain(
+        id=pain.id,
         pain=pain.pain,
         category=pain.category,
         buyer_impact_score=impact,
@@ -111,17 +112,130 @@ def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
         lead_pain_reasoning=lead_scores.opening_case,
         pains_to_defer=[
             DeferredPain(
-                pain=pain.pain, reason=pain.defer_reason, conversation_note=pain.conversation_note
+                id=pain.id,
+                pain=pain.pain,
+                reason=pain.defer_reason,
+                conversation_note=pain.conversation_note,
             )
             for rating, pain in rated
             if pain.defer_reason.strip() and rating is not lead
         ],
         passed_over=[
-            PassedOverPain(pain=pair[0].pain, reason=" ".join(problems(pair, rules)))
+            PassedOverPain(id=pair[0].id, pain=pair[0].pain, reason=" ".join(problems(pair, rules)))
             for pair in rated[:at]
         ],
         strategic_note=scores.strategic_note,
     )
+
+
+PAIN_ID_RE = re.compile(r"\bpain_(\d+)\b", re.IGNORECASE)
+
+
+def _pain_list(profile: Any) -> list[Any]:
+    return [
+        *(getattr(profile, "operational_pain_points", None) or []),
+        *(getattr(profile, "strategic_pain_points", None) or []),
+    ]
+
+
+def assign_pain_ids(profile: BuyerPainProfile) -> None:
+    """
+    Give each pain a stable id: pain_1, pain_2, … in operational-then-strategic order.
+    An id already on the pain is kept, so a rerun of later steps does not rename it.
+    """
+    used = {str(getattr(pain, "id", "") or "") for pain in _pain_list(profile)}
+    used.discard("")
+    next_id = 1
+    for pain in _pain_list(profile):
+        current = str(getattr(pain, "id", "") or "").strip()
+        if current:
+            pain.id = current
+            continue
+        while f"pain_{next_id}" in used:
+            next_id += 1
+        pain.id = f"pain_{next_id}"
+        used.add(pain.id)
+        next_id += 1
+
+
+def _known_pains(source: Any) -> list[tuple[str, str]]:
+    """(id, wording) from a pain profile or a ranking."""
+    if source is None:
+        return []
+    if hasattr(source, "operational_pain_points") or hasattr(source, "strategic_pain_points"):
+        return [
+            (str(getattr(pain, "id", "") or ""), str(getattr(pain, "description", "") or ""))
+            for pain in _pain_list(source)
+        ]
+    ranked = getattr(source, "ranked_pain_points", None)
+    if ranked is not None:
+        return [(str(getattr(pain, "id", "") or ""), str(getattr(pain, "pain", "") or "")) for pain in ranked]
+    if isinstance(source, Mapping):
+        if "operational_pain_points" in source or "strategic_pain_points" in source:
+            items = [*(source.get("operational_pain_points") or []), *(source.get("strategic_pain_points") or [])]
+            return [(str(item.get("id") or ""), str(item.get("description") or "")) for item in items]
+        items = source.get("ranked_pain_points") or source.get("pains") or []
+        return [(str(item.get("id") or ""), str(item.get("pain") or item.get("description") or "")) for item in items]
+    return []
+
+
+def _id_for(text: str, known: Sequence[tuple[str, str]], used: set[str], given: str = "") -> str:
+    if given and any(given == item[0] for item in known):
+        return given
+    if match := PAIN_ID_RE.search(text or ""):
+        found = f"pain_{match.group(1)}"
+        if any(found == item[0] for item in known):
+            return found
+    words = _words(text)
+    unused = [(pain_id, wording) for pain_id, wording in known if pain_id and pain_id not in used]
+    pool = unused or [(pain_id, wording) for pain_id, wording in known if pain_id]
+    if not pool:
+        return given
+    pain_id, _ = max(pool, key=lambda item: len(words & _words(item[1])))
+    return pain_id
+
+
+def carry_pain_ids(target: Any, source: Any) -> None:
+    """Copy pain ids onto rank scores, a ranking, or a service match. Missing ids are filled by wording."""
+    known = _known_pains(source)
+    if not known or target is None:
+        return
+    used: set[str] = set()
+
+    def stamp(item: Any, text_attr: str, id_attr: str) -> None:
+        text = str(getattr(item, text_attr, "") or "")
+        given = str(getattr(item, id_attr, "") or "")
+        found = _id_for(text, known, used, given)
+        if found:
+            setattr(item, id_attr, found)
+            used.add(found)
+
+    if hasattr(target, "pains"):
+        for item in target.pains:
+            stamp(item, "pain", "id")
+        return
+    if hasattr(target, "ranked_pain_points"):
+        for item in target.ranked_pain_points:
+            stamp(item, "pain", "id")
+        if getattr(target, "lead_pain", None) is not None:
+            lead = target.lead_pain
+            match = next((item for item in target.ranked_pain_points if item.pain == lead.pain and item.id), None)
+            if match:
+                lead.id = match.id
+            else:
+                stamp(lead, "pain", "id")
+        for item in getattr(target, "pains_to_defer", None) or []:
+            stamp(item, "pain", "id")
+        for item in getattr(target, "passed_over", None) or []:
+            stamp(item, "pain", "id")
+        return
+    if hasattr(target, "headline_service"):
+        used.clear()
+        stamp(target.headline_service, "pain_addressed", "pain_id")
+        used.clear()
+        for item in getattr(target, "shortlist", None) or []:
+            stamp(item, "pain_addressed", "pain_id")
+            used.clear()
 
 
 def merge_repeated_pains(profile: BuyerPainProfile) -> None:
@@ -163,7 +277,12 @@ def _words(text: str) -> set[str]:
 
 
 def _closest(text: str, pains: Sequence[RatedPain]) -> RatedPain:
-    """Agents shorten a pain between steps, so this compares words."""
+    """Prefer a stable pain id when the text carries one. Otherwise compare words."""
+    if match := PAIN_ID_RE.search(text or ""):
+        found = f"pain_{match.group(1)}"
+        named = next((pain for pain in pains if pain.id == found), None)
+        if named:
+            return named
     words = _words(text)
     return max(pains, key=lambda p: (len(words & _words(p.pain)), p.priority_score))
 
@@ -266,7 +385,7 @@ def align(ranking: PainPriorityMap, advice: ServiceRecommendation) -> bool:
     ranking.lead_pain_reasoning = headline.rationale
     ranking.passed_over = [
         *(p for p in ranking.passed_over if p.pain != new.pain),
-        PassedOverPain(pain=lead.pain, reason="No service that treats it made the shortlist."),
+        PassedOverPain(id=lead.id, pain=lead.pain, reason="No service that treats it made the shortlist."),
     ]
     ranking.pains_to_defer = [p for p in ranking.pains_to_defer if _closest(p.pain, pains) is not new]
     return True

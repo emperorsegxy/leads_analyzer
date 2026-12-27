@@ -9,6 +9,8 @@ from leads_analyzer.paths import crew_output_file
 class ServiceMatch(BaseModel):
     service_name: str
     pain_addressed: str
+    # The same id the Pains step gave, such as pain_1. Empty on runs from before ids.
+    pain_id: str = ""
     fit_score: int    # 1-10
     impact_score: int  # 1-10
     rationale: str

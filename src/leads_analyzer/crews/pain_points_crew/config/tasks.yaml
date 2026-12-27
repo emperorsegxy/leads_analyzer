@@ -288,11 +288,11 @@ pain_points_synthesis_task:
     A structured BuyerPainProfile with these sections:
     - buyer_context: the buyer portrait and emotional mode in third
       person (synthesised from buyer_context_task)
-    - operational_pain_points: list of pain points, each with description,
+    - operational_pain_points: list of pain points, each with id (leave blank; the system assigns pain_1, pain_2, …), description,
       urgency (high/medium/low), consequence, evidence_type (observed|inferred),
       source_signal, and catalogue_relevance (maps to [service name] |
       outside catalogue), copied from the earlier tasks
-    - strategic_pain_points: list of pain points, each with description,
+    - strategic_pain_points: list of pain points, each with id (leave blank; the system assigns the next pain_N), description,
       urgency (high/medium/low), driver, evidence_type (observed|inferred),
       source_signal, and catalogue_relevance (maps to [service name] |
       outside catalogue), copied from the earlier tasks, without any that

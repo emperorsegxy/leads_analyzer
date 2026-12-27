@@ -185,7 +185,9 @@ class PagesRead:
         """The page that says the company began in this year, its own site first."""
         home = website_host(lead_identity(lead)["company_website"])
         near = re.compile(
-            rf"\b(?:founded|established|incorporated|registered|began|started|since|est)\b[^.!?\n]{{0,80}}\b{year}\b", re.IGNORECASE
+            rf"\b(?:founded|established|incorporated|registered|began|started|since|est|"
+            rf"trusted by (?:our )?(?:customers|clients|patients))\b[^.!?\n]{{0,80}}\b{year}\b",
+            re.IGNORECASE,
         )
         found = [address for address, text in self._pages if address and near.search(text)]
         return next((item for item in found if home and website_host(item) == home), found[0] if found else "")
@@ -350,7 +352,9 @@ class PagesRead:
         )
         ours = re.compile(
             rf"\b(?:we|(?:the |our )?(?:company|brand|business|store|firm)|{named}){began}"
-            rf"|\b(?:founded|established|est\.?|incorporated|in business|trading|operating)\W+(?:in |since )?({_YEAR})\b",
+            rf"|\b(?:founded|established|est\.?|incorporated|in business|trading|operating)\W+(?:in |since )?({_YEAR})\b"
+            # A homepage banner such as "Trusted By Customers Since 2015" is the company's own year.
+            rf"|\btrusted by (?:our )?(?:customers|clients|patients)\W+since\W+({_YEAR})\b",
             re.IGNORECASE,
         )
         # A page about many companies has to give the year for this one: "Harbour Homes. Founded 2016".
@@ -365,6 +369,9 @@ class PagesRead:
                 continue
             found = (ours if is_own else theirs).finditer(text)
             (own if is_own else other).extend((next(filter(None, match.groups())), address) for match in found)
+        # Drop a year that has no page behind it.
+        own = [item for item in own if item[0] and item[1]]
+        other = [item for item in other if item[0] and item[1]]
         # A later branch or service can have its own year, so the earliest one is the company's.
         first = min(own, default=None)
         others = [item for item in other if not first or item[0] != first[0]]

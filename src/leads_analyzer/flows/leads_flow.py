@@ -33,7 +33,7 @@ from leads_analyzer.evidence import (
     text_reuses_excluded_claim,
 )
 from leads_analyzer.figures import figure_issues, page_passages, passages_note
-from leads_analyzer.lead_pain import align, merge_repeated_pains, rank_pains
+from leads_analyzer.lead_pain import align, assign_pain_ids, carry_pain_ids, merge_repeated_pains, rank_pains
 from leads_analyzer.own_reading import own_search_summary, parse_recheck_links, read_by_code, recheck_earlier_links
 from leads_analyzer.paths import (
     archive_run_outputs,
@@ -48,6 +48,7 @@ from leads_analyzer.pipeline_logic import (
     MAX_EMAIL_ITERATIONS,
     TIMING_RULES,
     clean_body,
+    strip_inline_signature,
     clean_subject,
     email_passes,
     email_body_word_count,
@@ -216,6 +217,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     limits: DraftLimits = DraftLimits()
     rewrite: Rewrite | None = None
     pain_names: list[str] = []
+    pain_profile: BuyerPainProfile | None = None
     ranking: PainPriorityMap | None = None
 
     def _emit(self, step: Step, state: str, attempt: int | None = None, **data: Any) -> None:
@@ -508,6 +510,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if earlier:
             print("      Using the results from an earlier run.")
             profile = BuyerPainProfile.model_validate(earlier)
+            assign_pain_ids(profile)
         else:
             inputs = research_inputs(self.state)
             inputs["research_report"] = report_for_downstream(self.state.research_report)
@@ -536,7 +539,9 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 today=parse_iso_date(self.state.today) if self.state.today else None,
                 company_name=self.state.company_name,
             )
+            assign_pain_ids(profile)
 
+        self.pain_profile = profile
         self.pain_names = [
             pain.description
             for pain in [*profile.operational_pain_points, *profile.strategic_pain_points]
@@ -565,6 +570,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if earlier:
             print("      Using the results from an earlier run.")
             priority_map = PainPriorityMap.model_validate(earlier)
+            if self.pain_profile:
+                carry_pain_ids(priority_map, self.pain_profile)
         else:
             inputs = research_inputs(self.state)
             inputs["research_report"] = report_for_downstream(self.state.research_report)
@@ -578,7 +585,11 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             scores = result.pydantic
             if scores is None:
                 raise RuntimeError("Pain rating crew did not return structured PainScores.")
+            if self.pain_profile:
+                carry_pain_ids(scores, self.pain_profile)
             priority_map = rank_pains(scores, self.state.service_catalogue)
+            if self.pain_profile:
+                carry_pain_ids(priority_map, self.pain_profile)
             (output_dir() / "pain_priority_map.md").write_text(
                 priority_map.model_dump_json(indent=2), encoding="utf-8"
             )
@@ -613,6 +624,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if earlier:
             print("      Using the results from an earlier run.")
             recommendation = ServiceRecommendation.model_validate(earlier)
+            if self.ranking:
+                carry_pain_ids(recommendation, self.ranking)
         else:
             inputs = research_inputs(self.state)
             inputs["research_report"] = report_for_downstream(self.state.research_report)
@@ -629,6 +642,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             recommendation = result.pydantic
             if recommendation is None:
                 raise RuntimeError("Service matching crew did not return a structured ServiceRecommendation.")
+            if self.ranking:
+                carry_pain_ids(recommendation, self.ranking)
 
             if align(self.ranking, recommendation):
                 self._use_ranking(self.ranking)
@@ -805,6 +820,12 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             if earlier:
                 print("         Checking the draft from an earlier run.")
                 email = OutreachEmail.model_validate(earlier)
+                email.body = strip_inline_signature(
+                    email.body,
+                    self.state.sender_name,
+                    self.state.sender_company,
+                    self.state.sender_title,
+                )
             else:
                 print(f"         Iteration {iteration}/{self.limits.drafts} — drafting...")
                 draft_result = self._run_crew(
@@ -817,7 +838,12 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 if email is None:
                     raise RuntimeError("Email drafter crew did not return a structured OutreachEmail.")
                 email.subject_line = clean_subject(email.subject_line)
-                email.body = clean_body(_normalise_dashes(email.body))
+                email.body = strip_inline_signature(
+                    clean_body(_normalise_dashes(email.body)),
+                    self.state.sender_name,
+                    self.state.sender_company,
+                    self.state.sender_title,
+                )
             email.word_count = email_body_word_count(
                 email.body,
                 (self.state.sender_name, self.state.sender_title, self.state.sender_company),
@@ -1023,7 +1049,12 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     def _trace_email(self) -> None:
         """Finds the research behind each line. A help to the reader, so a failure is only logged."""
         lines = email_line_texts(self.state.email_body, self.state.sender_name)
-        evidence = collect_evidence(self.state.recent_signals, self.state.research_report)
+        evidence = collect_evidence(
+            self.state.recent_signals,
+            self.state.research_report,
+            pages=pages,
+            website=self.state.company_website,
+        )
         try:
             crew = EmailTracerCrew().crew()
             for agent in crew.agents:
@@ -1038,7 +1069,14 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 }
             )
             self._add_usage(result.token_usage)
-            traced = resolve(result.pydantic, lines, self.pain_names, evidence)
+            traced = resolve(
+                result.pydantic,
+                lines,
+                self.pain_names,
+                evidence,
+                pages=pages,
+                website=self.state.company_website,
+            )
         except Exception:
             logger.exception("Couldn't trace the email's lines")
             return

@@ -7,6 +7,7 @@ from crewai.project import CrewBase, agent, crew, task
 class ScoredPain(BaseModel):
     """One pain with the agents' own scores, before any sums."""
 
+    id: str = ""
     pain: str
     category: str                   # operational or strategic
     severity: int                   # these six are 1-10
@@ -28,6 +29,7 @@ class PainScores(BaseModel):
 
 
 class RatedPain(BaseModel):
+    id: str = ""
     pain: str
     category: str                   # operational or strategic
     buyer_impact_score: float       # 1-10, average of severity/urgency/cost_of_inaction
@@ -39,11 +41,13 @@ class RatedPain(BaseModel):
 
 
 class PassedOverPain(BaseModel):
+    id: str = ""
     pain: str
     reason: str                     # which rule kept it from leading
 
 
 class DeferredPain(BaseModel):
+    id: str = ""
     pain: str
     reason: str                     # why we cannot credibly address it
     conversation_note: str          # how to handle it if raised by the buyer

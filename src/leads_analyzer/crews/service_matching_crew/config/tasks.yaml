@@ -37,7 +37,7 @@ catalogue_mapping_task:
 
     For each service that maps to a pain:
     - Name the service (copied exactly from the catalogue — no paraphrasing)
-    - Name the specific pain(s) it addresses from the profile above
+    - Name the specific pain(s) it addresses from the profile above, including each pain's id
     - Explain in one sentence why the connection is genuine — not
       superficial, not forced
     - Flag services where the connection is weak or speculative
@@ -168,9 +168,9 @@ service_recommendation_task:
   expected_output: >
     A structured ServiceRecommendation with:
     - headline_service: the single service to lead with, including
-      the pain it addresses and why it wins the opening
+      the pain it addresses, that pain's id, and why it wins the opening
     - shortlist: up to 3 services (including headline) with pain
-      addressed, fit_score, impact_score, and rationale
+      addressed, pain_id, fit_score, impact_score, and rationale
     - lead_with_pitch: 1-2 sentences, ready to use, buyer's-world
       language, no jargon
     - services_to_avoid: list of services not to pitch, each with
