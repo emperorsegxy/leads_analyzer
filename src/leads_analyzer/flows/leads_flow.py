@@ -988,6 +988,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 reason,
                 timing=timing_problem(reason, validation) and not drop_timing,
                 claim=claim,
+                company_name=self.state.company_name,
+                sender_company=self.state.sender_company,
             )
             rewrite_history.append(step)
             if step.action == "stop":
