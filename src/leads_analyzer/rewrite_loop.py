@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from leads_analyzer.pipeline_logic import NO_DATED_REASON
-from leads_analyzer.signal_recency import SENTENCE_WORDS, distinctive_tokens, normalize_text
+from leads_analyzer.signal_recency import PLACE_TOKENS, SENTENCE_WORDS, STOPWORDS, distinctive_tokens, normalize_text
 
 TIMING_RE = re.compile(r"\b(?:urgent|urgency|timely|timing|why now|dated reason|recent news)\b", re.IGNORECASE)
 BRIEF_RE = re.compile(r"\b(?:too long|too short|word count|brief)\b", re.IGNORECASE)
@@ -36,6 +36,9 @@ MESSAGE_RE = re.compile(
     r"has no source|no source in the research)\b",
     re.IGNORECASE,
 )
+NAME_RE = re.compile(r"\b([A-Z][A-Za-z'-]{2,})\b")
+# Places that show up in invented examples and are not already in PLACE_TOKENS.
+LOCAL_PLACES = {"lekki", "abuja", "ikeja", "mombasa", "westside"}
 
 
 @dataclass
@@ -94,6 +97,43 @@ def _claim_text(reason: str, claim: str = "") -> str:
     return MESSAGE_RE.sub(" ", reason or "")
 
 
+def _stem(word: str) -> str:
+    for suffix in ("ing", "ed", "es", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[: -len(suffix)]
+    return word
+
+
+def _strong_anchors(text: str) -> set[str]:
+    """Dates, figures, and places that identify the claim."""
+    found = {item.lower() for item in MONTH_RE.findall(text or "")}
+    for item in FIGURE_RE.findall(text or ""):
+        plain = normalize_text(item)
+        if plain and not re.fullmatch(r"(?:19|20)\d{2}", plain):
+            found.add(plain)
+    tokens = distinctive_tokens(text)
+    found.update(token for token in tokens if token in PLACE_TOKENS or token in LOCAL_PLACES)
+    return found
+
+
+def _names(text: str) -> set[str]:
+    found = set()
+    places = PLACE_TOKENS | LOCAL_PLACES
+    months = {item.lower() for item in MONTH_RE.findall(text or "")}
+    for name in NAME_RE.findall(text or ""):
+        plain = normalize_text(name)
+        if (
+            plain
+            and len(plain) >= 4
+            and plain not in SENTENCE_WORDS
+            and plain not in STOPWORDS
+            and plain not in places
+            and plain not in months
+        ):
+            found.add(plain)
+    return found
+
+
 def rejection_signature(reason: str, claim: str = "") -> tuple[Any, ...]:
     """What the rejection is about: the quoted claim and its date, figure, place, or name."""
     text = _claim_text(reason, claim)
@@ -106,7 +146,9 @@ def rejection_signature(reason: str, claim: str = "") -> tuple[Any, ...]:
     # A bare year appears in many dates, so it does not by itself make two claims the same.
     years = {item for item in figures if re.fullmatch(r"(?:19|20)\d{2}", item)}
     subject = tuple(sorted((set(months) | set(words) | set(figures)) - years))
-    return (checks, figures, subject)
+    strong = tuple(sorted(_strong_anchors(text) - years))
+    names = tuple(sorted(_names(text)))
+    return (checks, figures, subject, strong, names)
 
 
 def rejection_reason(validation: Any, issues: list[str] | None = None) -> str:
@@ -129,6 +171,13 @@ def timing_problem(reason: str, validation: Any = None) -> bool:
     return str(getattr(urgent, "verdict", "") or "").lower() == "fail"
 
 
+def _mostly_match(left: set[str], right: set[str]) -> bool:
+    if not left or not right:
+        return False
+    shared = left & right
+    return bool(shared) and len(shared) * 2 > len(left) and len(shared) * 2 > len(right)
+
+
 def _same_problem(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
     if not left or not right:
         return False
@@ -136,9 +185,19 @@ def _same_problem(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
         return False
     if left[1] and right[1] and left[1] != right[1]:
         return False
-    if left[2] and right[2]:
-        return bool(set(left[2]) & set(right[2]))
-    return False
+    left_strong = set(left[3]) if len(left) > 3 else set()
+    right_strong = set(right[3]) if len(right) > 3 else set()
+    left_names = set(left[4]) if len(left) > 4 else set()
+    right_names = set(right[4]) if len(right) > 4 else set()
+    left_words = {_stem(token) for token in left[2]}
+    right_words = {_stem(token) for token in right[2]}
+    # Prefer the date, figure, or place when either claim has one.
+    if left_strong or right_strong:
+        return bool(left_strong and right_strong and (left_strong & right_strong))
+    if left_names or right_names:
+        return bool(left_names and right_names and (left_names & right_names))
+    # Without an anchor, one shared ordinary word is not enough.
+    return _mostly_match(left_words, right_words)
 
 
 def next_rewrite_step(
