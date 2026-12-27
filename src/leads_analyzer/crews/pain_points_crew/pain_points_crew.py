@@ -7,6 +7,8 @@ from leads_analyzer.paths import crew_output_file
 
 
 class PainPoint(BaseModel):
+    # Stable for the run: pain_1, pain_2, … in operational-then-strategic order.
+    id: str = ""
     description: str
     urgency: str          # high / medium / low
     consequence: str
@@ -16,6 +18,7 @@ class PainPoint(BaseModel):
 
 
 class StrategicPainPoint(BaseModel):
+    id: str = ""
     description: str
     urgency: str          # high / medium / low
     driver: str

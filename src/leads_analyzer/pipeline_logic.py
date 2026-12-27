@@ -106,6 +106,48 @@ def clean_body(body: str) -> str:
     return "\n".join(line for line in body.splitlines() if not BODY_LABEL_RE.match(line)).strip()
 
 
+def _sender_only_line(line: str, sender_name: str, sender_company: str, sender_title: str) -> bool:
+    """Whether this line is only the sender's name, title or company, not a sentence."""
+    text = line.strip()
+    if not text or not sender_name or text.endswith((".", "?", "!")):
+        return False
+    leftover = text
+    for part in (sender_name, sender_title, sender_company):
+        if part:
+            leftover = re.sub(re.escape(part), " ", leftover, flags=re.IGNORECASE)
+    leftover = re.sub(r"[\s,|/\-–—]+", "", leftover)
+    return leftover == ""
+
+
+def strip_inline_signature(
+    body: str, sender_name: str = "", sender_company: str = "", sender_title: str = ""
+) -> str:
+    """
+    Drop a sender name and company stuck on the line after the last sentence, when the
+    real signature block still follows. The body then ends with the message, not a
+    second copy of the signature.
+    """
+    if not body or not sender_name:
+        return body
+    lines = body.splitlines()
+    closer = next((i for i, line in enumerate(lines) if CLOSER_RE.match(line.strip())), None)
+    if closer is None:
+        return body
+    end = closer
+    while end and not lines[end - 1].strip():
+        end -= 1
+    start = end
+    while start and _sender_only_line(lines[start - 1], sender_name, sender_company, sender_title):
+        start -= 1
+    block = lines[start:end]
+    if start == end or not any(sender_name.casefold() in line.casefold() for line in block):
+        return body
+    kept = lines[:start]
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return "\n".join([*kept, "", *lines[closer:]]).strip()
+
+
 GREETING_RE = re.compile(
     r"^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b.{0,40}[,!:]?$",
     re.IGNORECASE,
@@ -414,7 +456,10 @@ def format_pain_lines(pains: Iterable[Any], extra_field: str) -> str:
 
     lines: list[str] = []
     for pain in pains or []:
+        ident = value(pain, "id")
         line = f"- {value(pain, 'description')} [urgency: {value(pain, 'urgency')}]"
+        if ident:
+            line = f"- {value(pain, 'description')} [id: {ident}] [urgency: {value(pain, 'urgency')}]"
         evidence = " — ".join(
             part for part in (value(pain, "evidence_type"), value(pain, "source_signal")) if part
         )

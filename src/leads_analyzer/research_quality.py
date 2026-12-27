@@ -248,6 +248,13 @@ class FactConflict:
                 f"the lead contact."
             )
         if self.sources:
+            if self.field == "founding_year" and self.sources[0] == "lead input":
+                research = f"`{self.research_value}`" + (f" ({self.sources[1]})" if len(self.sources) > 1 and self.sources[1] else "")
+                return (
+                    f"- {self.label}: lead input `{self.lead_value}` vs research "
+                    f"{research}. Treat this field as disputed; do not "
+                    f"pick either figure silently."
+                )
             one, other = (f"`{value}`" + (f" ({link})" if link else "") for value, link in zip((self.lead_value, self.research_value), self.sources, strict=True))
             return (
                 f"- {self.label}: one source says {one}, another says {other}. Treat this field "
@@ -1460,15 +1467,24 @@ def extract_research_founding_years(report: str) -> list[str]:
             continue
         if MODEL_CONFLICT_SECTION_RE.match(line):
             continue
+        sourced = bool(SOURCE_TAG_RE.search(line) or URL_RE.search(line))
         for match in YEAR_FOUNDED_RE.finditer(line):
             year = match.group(1)
-            if year not in years:
+            # A founding year with no source is not a researched fact.
+            if year not in years and sourced:
                 years.append(year)
         rendered = RENDERED_CONFLICT_RE.search(line)
         if rendered and re.search(r"year founded|founding|incorporation", line, re.IGNORECASE):
             year_match = re.search(r"\b((?:19|20)\d{2})\b", rendered.group(2))
             if year_match and year_match.group(1) not in years:
                 years.append(year_match.group(1))
+        trusted = re.search(
+            r"\btrusted by (?:our )?(?:customers|clients|patients)\W+since\W+((?:19|20)\d{2})\b",
+            line,
+            re.IGNORECASE,
+        )
+        if trusted and trusted.group(1) not in years and sourced:
+            years.append(trusted.group(1))
     return years
 
 
@@ -1495,6 +1511,83 @@ def detect_founding_year_conflicts(lead: Any, report: str) -> list[FactConflict]
             )
             break
     return conflicts
+
+
+def _own_founding_year(pages: PagesRead | None, lead: Any) -> tuple[str, str]:
+    """The year and page from the company's own site, if a page that was read gives one."""
+    if not pages or lead is None:
+        return "", ""
+    home = _website_host(_as_mapping(lead).get("company_website", ""))
+    for year, address in pages.founding_years(lead):
+        if year and address and home and _website_host(address) == home:
+            return year, address
+    return "", ""
+
+
+def settle_founding_year_conflicts(
+    conflicts: list[FactConflict],
+    lead: Any,
+    pages: PagesRead | None,
+    report: str = "",
+) -> list[FactConflict]:
+    """
+    The company's own site wins over a directory. If that year matches what the user
+    typed, there is nothing to confirm. A year with no source is dropped. Every year
+    that stays in a dispute names the page it came from.
+    """
+    data = _as_mapping(lead) if lead is not None else {}
+    lead_year = _lead_founding_year(data)
+    own_year, _own_source = _own_founding_year(pages, lead)
+    kept: list[FactConflict] = []
+    for conflict in conflicts:
+        if conflict.field != "founding_year":
+            kept.append(conflict)
+            continue
+        research_year = _first_year(conflict.research_value)
+        research_source = ""
+        if pages and research_year:
+            research_source = pages.year_source(research_year, lead)
+        if conflict.sources:
+            research_source = research_source or next((item for item in reversed(conflict.sources) if item and item != "lead input"), "")
+        if not research_source:
+            tagged = next(
+                (
+                    URL_RE.search(line).group(0)
+                    for line in (report or "").splitlines()
+                    if research_year and research_year in line and URL_RE.search(line)
+                ),
+                "",
+            )
+            research_source = tagged
+        # Pages were read and none of them give this year: drop the unsourced value.
+        if pages and (not research_year or not research_source):
+            continue
+        if not research_year:
+            continue
+        if lead_year and own_year and not _other_year(own_year, lead_year, data):
+            continue
+        lead_source = "lead input" if lead_year else (conflict.sources[0] if conflict.sources else "")
+        if not lead_year:
+            lead_source = (
+                (pages.year_source(_first_year(conflict.lead_value), lead) if pages else "")
+                or (conflict.sources[0] if conflict.sources else "")
+            )
+            if pages and not lead_source:
+                continue
+        if research_source:
+            lead_source = lead_source or ("lead input" if lead_year else "")
+            sources = (lead_source, research_source) if lead_source else conflict.sources
+        else:
+            sources = conflict.sources
+        named = (lead_source, research_source)
+        kept.append(
+            replace(
+                conflict,
+                research_value=research_year,
+                sources=named if all(named) else conflict.sources,
+            )
+        )
+    return kept
 
 
 YEAR_FOUNDED_HEADER_RE = re.compile(
@@ -3116,21 +3209,55 @@ def add_founding_year(report: str, pages: PagesRead | None, lead: Any) -> str:
     Fills in the year the company began when a page said it but the agents missed it, such as
     "we started off at our first store in 2015". Two sources that disagree are both kept.
     """
-    found = pages.founding_years(lead) if pages else []
+    def header_at(lines: list[str]) -> int | None:
+        for i, line in enumerate(lines):
+            if YEAR_FOUNDED_HEADER_RE.match(line) and not re.search(
+                r"\b(?:vs\.?|versus|lead input|lead notes|disputed|one source says)\b", line, re.IGNORECASE
+            ):
+                return i
+        return None
+
+    found = [item for item in (pages.founding_years(lead) if pages else []) if item[0] and item[1]]
     if not found:
+        # A year the agents wrote with no page behind it is not kept as a fact.
+        lines = report.splitlines()
+        at = header_at(lines)
+        if at is not None:
+            value = YEAR_FOUNDED_HEADER_RE.match(lines[at])[5]
+            if _first_year(value) and not (SOURCE_TAG_RE.search(lines[at]) or URL_RE.search(lines[at])):
+                lines[at] = "- **Year founded:** Not found"
+                return "\n".join(lines) + "\n"
         return report
     lines = report.splitlines()
-    at = next((i for i, line in enumerate(lines) if YEAR_FOUNDED_HEADER_RE.match(line)), None)
+    at = header_at(lines)
     known = _first_year(re.sub(r"\[[^\]]*\]", "", YEAR_FOUNDED_HEADER_RE.match(lines[at])[5])) if at is not None else ""
+    home = _website_host(_as_mapping(lead).get("company_website", "")) if lead is not None else ""
+    own = next((item for item in found if home and _website_host(item[1]) == home), None)
+    primary = own or found[0]
+    others = [item for item in found if item[0] != primary[0]]
     if re.fullmatch(r"\d{4}", known):
+        sourced = bool(at is not None and (SOURCE_TAG_RE.search(lines[at]) or URL_RE.search(lines[at])))
+        if own and known != own[0]:
+            line = f"- **Year founded:** {own[0]} [source: {own[1]}]"
+            if others:
+                line += f"; another page says {others[0][0]} [source: {others[0][1]}]"
+            elif known != own[0]:
+                other = next((item for item in found if item[0] == known), None)
+                if other:
+                    line += f"; another page says {other[0]} [source: {other[1]}]"
+            lines[at] = line
+            return "\n".join(lines) + "\n"
+        if not sourced:
+            lines[at] = f"- **Year founded:** {primary[0]} [source: {primary[1]}]"
+            return "\n".join(lines) + "\n"
         different = [item for item in found if item[0] != known]
         if not different or re.search(rf"\b{different[0][0]}\b", lines[at]):
             return report
         lines[at] = f"{lines[at].rstrip()}; another page says {different[0][0]} [source: {different[0][1]}]"
         return "\n".join(lines) + "\n"
-    line = f"- **Year founded:** {found[0][0]} [source: {found[0][1]}]"
-    if len(found) > 1:
-        line += f"; another page says {found[1][0]} [source: {found[1][1]}]"
+    line = f"- **Year founded:** {primary[0]} [source: {primary[1]}]"
+    if others:
+        line += f"; another page says {others[0][0]} [source: {others[0][1]}]"
     if at is not None:
         lines[at] = line
     else:
@@ -3230,6 +3357,7 @@ def review_research(
     if lead is not None:  # The compile step checks its own report first, before there's a lead to compare.
         conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
         conflicts = merge_model_conflicts(conflicts, labelled, lead, pages)
+        conflicts = settle_founding_year_conflicts(conflicts, lead, pages, labelled)
         labelled = rewrite_disputed_founding_year_header(labelled, conflicts)
         labelled = inject_conflict_section(labelled, conflicts)
     contradictions = detect_contradictions(labelled, annotated_signals)
