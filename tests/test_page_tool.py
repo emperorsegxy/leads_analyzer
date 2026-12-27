@@ -1,6 +1,7 @@
 """The page reader, against a real local server."""
 
 import threading
+from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -13,6 +14,10 @@ PAGES = {
     "/page": ("text/html; charset=utf-8", HTML.encode()),
     "/latin": ("text/html; charset=iso-8859-1", HTML.encode("iso-8859-1")),
     "/sitemap.xml": ("application/xml", b"<urlset><loc>https://a.example/b</loc></urlset>"),
+    "/advert": (
+        "text/html",
+        b'<script type="application/ld+json">{"@type":"JobPosting","datePosted":"2026-11-10"}</script><h1>Sales</h1>',
+    ),
     "/untyped": ("", HTML.encode()),
     "/pdf": ("application/pdf", b"%PDF-1.4 " + b"x" * 5_000_000),
     "/hidden-pdf": ("text/html", b"%PDF-1.4 " + b"x" * 5_000_000),
@@ -84,3 +89,11 @@ def test_addresses_are_still_checked():
 
 def test_agents_know_it_by_the_same_name():
     assert GuardedScrapeTool().name == "Read website content"
+
+
+def test_an_adverts_hidden_date_reaches_the_agents_and_the_checks(read):
+    page_tool.pages.clear()
+    assert "Date posted: 2026-11-10\nSales" in read("/advert")
+    ((address, text),) = page_tool.pages
+    assert "2026-11-10" in text and "datePosted" not in text
+    assert page_tool.pages.right_day(date(2026, 12, 4), [address], date(2026, 12, 27)) == date(2026, 11, 10)

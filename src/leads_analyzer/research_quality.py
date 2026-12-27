@@ -13,6 +13,7 @@ can tell sourced claims from unsourced ones.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Mapping
@@ -2392,6 +2393,68 @@ def drop_viewing_months(text: str, today: date, pages: PagesRead | None) -> str:
     return "\n".join(fixed) + ("\n" if (text or "").endswith("\n") else "")
 
 
+def use_page_days(texts: Iterable[str], today: date, pages: PagesRead | None) -> list[str]:
+    """
+    An exact day has to be on the page it came from. When a job page gives another day for its
+    advert, that one is used. When nothing that was read shows the day, the claim is undated.
+    """
+    texts = list(texts)
+    if not pages:
+        return texts
+    moved: dict[date, date | None] = {}
+
+    def checked(line: str, sourced: bool) -> str:
+        if HEADING_RE.match(line.strip()) or looks_like_report_metadata(line) or not _looks_like_claim(line):
+            return line
+        addresses = extract_urls(line)
+        if bool(addresses) is not sourced:
+            return line
+        indent = line[: len(line) - len(line.lstrip())]
+        fixed = indent + strip_recency_tags(line)
+        changed = False
+        for _ in range(4):
+            span = parse_as_of_period(fixed)
+            # The day of the run has its own check.
+            if not span or span[0] != span[1] or span[0] == today:
+                break
+            day = span[0]
+            right = pages.right_day(day, addresses, today) if sourced else moved.get(day, day)
+            if right == day:
+                break
+            if sourced:
+                moved[day] = right
+            changed = True
+            fixed = _swap_day(fixed, day, right)
+        if not changed:
+            return line
+        if not parse_as_of_period(fixed) and "[undated" not in fixed.lower():
+            fixed += " [undated: not confirmed recent]"
+        return fixed
+
+    for sourced in (True, False):  # A line with no link follows the ones that have one.
+        texts = ["\n".join(checked(line, sourced) for line in text.split("\n")) for text in texts]
+    return texts
+
+
+def _swap_day(line: str, day: date, right: date | None) -> str:
+    """Puts the right day in place of a wrong one, or takes the wrong one out."""
+    if right:
+        return re.sub(
+            _DAY, lambda found: right.isoformat() if _day(found[0]) == day else found[0], line, flags=re.IGNORECASE
+        )
+
+    def tagged(found: re.Match[str]) -> str:
+        if _day(found["day"]) != day:
+            return found[0]
+        source = (found["rest"] or "").lstrip("; ")
+        return f"[{source}]" if source else ""
+
+    line = VIEWED_TAG_RE.sub(tagged, line)
+    line = OPENING_DAY_RE.sub(lambda found: found["start"] if _day(found["day"]) == day else found[0], line)
+    line = WRITTEN_DAY_RE.sub(lambda found: "" if _day(found[1]) == day else found[0], line)
+    return re.sub(r"(?<=\S)\s{2,}", " ", re.sub(r"\(\s*\)|\[\s*\]", "", line)).rstrip()
+
+
 UNCONFIRMED_COMPANY = "[may be about another company]"
 UNCONFIRMED_RE = re.compile(
     r"attribution\W+(?:is|remains)?\s*(?:still\s+)?(?:unconfirmed|not confirmed)"
@@ -2820,6 +2883,7 @@ def review_research(
     if lead is not None:
         cleaned = add_job_adverts(cleaned, pages, lead)
         cleaned = add_founding_year(cleaned, pages, lead)
+    cleaned, recent_signals = use_page_days([cleaned, recent_signals], as_of, pages)
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)
     cleaned = strip_false_unverified_labels(cleaned)

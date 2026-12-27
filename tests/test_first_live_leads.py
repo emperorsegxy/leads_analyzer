@@ -149,7 +149,7 @@ def test_an_empty_finding_never_becomes_a_signal():
     nothing = f"No visibility-crisis or reputation trigger observed [as-of: 2026-11] [source: {SITE}/blog/]"
     news = f"New showroom opened [date: 2026-11-20] [source: {SITE}/news]"
     text = report(more=f"## Service-Relevant Signals\n- {nothing}")
-    found = research(f"- {nothing}\n- {news}", text)
+    found = research(f"- {nothing}\n- {news}", text, (f"{SITE}/news", "20 November 2026. New showroom"))
     assert "New showroom" in found.recent_signals and "observed" not in found.recent_signals
     assert "recent=1" in found.recency_notes
     alone = research(f"- {nothing}", text)

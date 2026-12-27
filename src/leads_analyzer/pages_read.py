@@ -35,20 +35,38 @@ LAUNCH_RE = re.compile(
 AGE_RE = re.compile(r"\b(\d{1,2}) ?(?:(d|w|mo)|(day|week|month)s? ago)\b", re.IGNORECASE)
 AGE_DAYS = {"d": 1, "w": 7, "m": 30}
 _YEAR = r"(?:19|20)\d{2}"
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+WRITTEN_DAY_RE = re.compile(
+    rf"\b(?P<day>\d{{1,2}})(?:st|nd|rd|th)? (?:of )?(?P<month>{_MONTH})\b(?: (?P<year>{_YEAR})\b)?"
+    rf"|\b(?P<first>{_MONTH}) (?P<second>\d{{1,2}})(?:st|nd|rd|th)?\b(?: (?P<later>{_YEAR})\b)?"
+)
+JOB_ADDRESS_RE = re.compile(r"\b(?:jobs?|vacanc\w+|careers?)\b", re.IGNORECASE)
 
 
 class PagesRead:
     def __init__(self) -> None:
-        self._pages: list[tuple[str, str]] = []
+        self._pages: list[tuple[str, str]] = []  # Everything seen, search results included.
+        self._opened: list[tuple[str, str]] = []  # Only the pages that were opened.
+        self._posted: dict[str, date] = {}
 
     def __bool__(self) -> bool:
         return bool(self._pages)
 
     def clear(self) -> None:
         self._pages.clear()
+        self._opened.clear()
+        self._posted.clear()
 
-    def add(self, address: str, text: str) -> None:
+    def add(self, address: str, text: str, posted: date | None = None) -> None:
+        """`posted` is the day a job page gives for its advert, which often isn't in the text."""
         self._pages.append((address, text))
+        self._opened.append((address, text))
+        if posted:
+            self._posted[_address(address)] = posted
 
     def add_results(self, found: Any) -> None:
         """Each search result counts on its own. The search itself doesn't, because it repeats the question."""
@@ -58,7 +76,7 @@ class PagesRead:
             for item in found.get(kind) or []:
                 if isinstance(item, Mapping):
                     text = " ".join(str(item.get(key) or "") for key in ("title", "snippet", "date"))
-                    self.add(str(item.get("link") or ""), text)
+                    self._pages.append((str(item.get("link") or ""), text))
 
     def __iter__(self) -> Iterator[tuple[str, str]]:
         return iter(self._pages)
@@ -89,6 +107,35 @@ class PagesRead:
             for address, text in self._pages
             if not wanted or _address(address) in wanted
         )
+
+    def right_day(self, day: date, addresses: Iterable[str], today: date) -> date | None:
+        """
+        The day these pages really give. That's `day` when they show it, the advert's own date
+        when a job page gives another, and None when nothing that was read shows it.
+        """
+        wanted = {_address(item) for item in addresses}
+        posted = [self._posted[item] for item in wanted if item in self._posted]
+        if posted:
+            # Sites in other time zones can be a day out.
+            return day if any(abs((day - item).days) <= 1 for item in posted) else max(posted)
+        opened = [text for address, text in self._opened if _address(address) in wanted]
+        dates = set().union(*(_days_in(text, today) for text in opened))
+        if day in dates or any(_spelled(day).search(normalize_text(item)) for item in wanted):
+            return day
+        if dates and all(JOB_ADDRESS_RE.search(item) for item in wanted):
+            # A job page's own date beats the one a search engine gives for it.
+            only = next(iter(dates)) if len(dates) == 1 else None
+            return only if only and only <= today else None
+        if not dates and any(_age_fits(text, day, today) for text in opened):
+            return day
+        hosts = {item.partition("/")[0] for item in wanted}
+        for address, text in self._pages:
+            page = _address(address)
+            # A news page can leave out the date that the site's list of news gives it.
+            near = page in wanted or not opened or page.partition("/")[0] in hosts
+            if near and (day in _days_in(text, today) or (page in wanted and _age_fits(text, day, today))):
+                return day
+        return None
 
     def show_month(self, day: date, addresses: Iterable[str] = ()) -> bool:
         """Whether a page carries any date in this month, written out or as an age such as "2w"."""
@@ -234,6 +281,45 @@ def _near(name: str, text: str) -> list[str]:
     words = r"\W+".join(map(re.escape, name.split()))
     named = [found.start() for found in re.finditer(rf"\b{words}\b", text, re.IGNORECASE)] if words else []
     return [text[max(0, at - 400) : at + 400] for at in named] or [text[:2000]]
+
+
+def _days_in(text: str, today: date) -> set[date]:
+    """Every day written on a page. One with no year is the nearest, and usually a past one."""
+    days: set[date] = set()
+
+    def add(year: str | int, month: int, day: str | int, nearest: bool = False) -> None:
+        try:
+            item = date(int(year), month, int(day))
+        except ValueError:
+            return
+        if not nearest or -270 <= (item - today).days <= 95:
+            days.add(item)
+
+    words = normalize_text(text)
+    for found in WRITTEN_DAY_RE.finditer(words):
+        month = MONTHS.index((found["month"] or found["first"])[:3]) + 1
+        day = found["day"] or found["second"]
+        if year := found["year"] or found["later"]:
+            add(year, month, day)
+        else:
+            for year in (today.year - 1, today.year, today.year + 1):
+                add(year, month, day, nearest=True)
+    for found in re.finditer(r"\b(\d{4}) (\d{2}) (\d{2})\b", words):
+        add(found[1], int(found[2]), found[3])
+    for found in re.finditer(rf"\b(\d{{1,2}}) (\d{{1,2}}) ({_YEAR})\b", words):
+        # 4/12/2026 is read both ways round.
+        add(found[3], int(found[2]), found[1])
+        add(found[3], int(found[1]), found[2])
+    return days
+
+
+def _age_fits(text: str, day: date, today: date) -> bool:
+    """Whether "3 weeks ago" on a page could be this day."""
+    for age in AGE_RE.finditer(text):
+        unit = AGE_DAYS[(age[2] or age[3])[0].lower()]
+        if abs((today - day).days - int(age[1]) * unit) <= max(1, unit - 1):
+            return True
+    return False
 
 
 def _straight(text: str) -> str:
