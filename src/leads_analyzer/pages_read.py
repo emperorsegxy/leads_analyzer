@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Mapping
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from leads_analyzer.company_identity import (
@@ -27,9 +27,13 @@ from leads_analyzer.signal_recency import normalize_text
 
 LAUNCH_RE = re.compile(
     r"\b(?:(?:re)?launch(?:es|ed|ing)?|unveil(?:s|ed|ing)?|(?:goes|went) live"
+    r"|(?:is|are) (?:(?:now|officially|finally) )*live|now open"
     r"|(?:grand|official) opening|debut(?:s|ed)?)\b",
     re.IGNORECASE,
 )
+# How old a post is, as social sites show it: "2w", "3 weeks ago".
+AGE_RE = re.compile(r"\b(\d{1,2}) ?(?:(d|w|mo)|(day|week|month)s? ago)\b", re.IGNORECASE)
+AGE_DAYS = {"d": 1, "w": 7, "m": 30}
 
 
 class PagesRead:
@@ -85,7 +89,9 @@ class PagesRead:
             if not wanted or _address(address) in wanted
         )
 
-    def show_launch(self, subject: Iterable[str], first: date, last: date) -> bool:
+    def show_launch(
+        self, subject: Iterable[str], first: date, last: date, today: date | None = None
+    ) -> bool:
         """Whether a page says this was launched then, not just that something was written that day."""
         words = {word for word in subject if word}
         if first == last:
@@ -102,8 +108,18 @@ class PagesRead:
             for launch in LAUNCH_RE.finditer(plain):
                 near = plain[max(0, launch.start() - 60) : launch.end() + 60].split()
                 around = plain[max(0, launch.start() - 110) : launch.end() + 110]
-                if words & set(near) and (when.search(around) or in_address.search(address)):
+                if not words & set(near):
+                    continue
+                if when.search(around) or in_address.search(address):
                     return True
+                # A post's age comes before its text, so the last one is this post's.
+                ages = list(AGE_RE.finditer(plain[max(0, launch.start() - 160) : launch.start()]))
+                if today and ages:
+                    unit = AGE_DAYS[(ages[-1][2] or ages[-1][3])[0].lower()]
+                    posted = today - timedelta(days=int(ages[-1][1]) * unit)
+                    # "2w" can be anything from two weeks to almost three.
+                    if first - timedelta(days=unit) <= posted <= last + timedelta(days=unit):
+                        return True
         return False
 
     def fit_lead(self, claim: str, addresses: Iterable[str], lead: Any, report: str = "") -> bool:

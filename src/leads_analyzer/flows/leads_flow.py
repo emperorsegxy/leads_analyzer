@@ -52,6 +52,7 @@ from leads_analyzer.pipeline_logic import (
     limit_disputed_contact,
     qualification_total,
     research_inputs,
+    settle_verdict,
     task_text,
     use_checkers_verdicts,
 )
@@ -734,6 +735,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 (self.state.sender_name, self.state.sender_title, self.state.sender_company),
             )
             if not earlier:
+                # The crew saved the model's own word count, which is often wrong.
+                _write(output_dir() / "email_draft_review.md", email.model_dump_json(indent=2))
                 self._emit("write", "finished", iteration, **email.model_dump())
 
             print(f"         Iteration {iteration}/{self.limits.drafts} — validating...")
@@ -805,12 +808,12 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             self.state.reviewer_warnings = warnings
 
             passed = email_passes(validation)
+            validation = settle_verdict(validation, passed)
             self._emit(
                 "check",
                 "finished",
                 iteration,
                 **validation.model_dump(),
-                # `verdict` is the model's opinion. `passed` is the rule the flow uses.
                 passed=passed,
                 reviewer_warnings=warnings,
             )
@@ -1019,7 +1022,7 @@ def _format_validation_markdown(
         f"# Email validation — iteration {iteration}",
         "",
         f"**Computed pass:** {passed}",
-        f"**Model verdict:** {validation.verdict}",
+        f"**Verdict:** {validation.verdict}",
         "",
         f"Subject: {email.subject_line}",
         "",
