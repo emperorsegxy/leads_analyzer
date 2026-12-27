@@ -14,7 +14,7 @@ icp_analyst:
     your judgement in concrete company characteristics rather than gut
     feel. Small headcount or undisclosed funding is not, by itself, a
     reason to mark a lead down.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 signals_analyst:
   role: >
@@ -32,7 +32,7 @@ signals_analyst:
     the signals that matter and score them honestly. Undisclosed funding
     or unpublished revenue is common for startups and SMEs and is not
     proof that they cannot buy.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 lead_qualifier:
   role: >

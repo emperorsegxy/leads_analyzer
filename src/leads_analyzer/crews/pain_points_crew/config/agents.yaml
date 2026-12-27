@@ -43,7 +43,7 @@ operational_pain_analyst:
     do not manufacture a pain to fit the catalogue, and you do not
     suppress a genuine pain just because nothing in our catalogue
     addresses it — you name it and flag it as outside our catalogue.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 strategic_pain_analyst:
   role: >
@@ -66,4 +66,4 @@ strategic_pain_analyst:
     surfacing genuine strategic pain that falls outside our catalogue and
     flagging it clearly as such — a real pain we cannot solve is still
     worth knowing about.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
