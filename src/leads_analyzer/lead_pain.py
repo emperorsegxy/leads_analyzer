@@ -175,63 +175,115 @@ def _known_pains(source: Any) -> list[tuple[str, str]]:
     return []
 
 
-def _id_for(text: str, known: Sequence[tuple[str, str]], used: set[str], given: str = "") -> str:
-    if given and given not in used and any(given == item[0] for item in known):
+def _overlap(text: str, wording: str) -> int:
+    return len(_words(text) & _words(wording))
+
+
+def _assign_by_wording(items: Sequence[tuple[str, str]], known: Sequence[tuple[str, str]]) -> list[str]:
+    """Match each (wording, model id) to a known pain. Wording first, one id per pain."""
+    assigned = [""] * len(items)
+    used_ids: set[str] = set()
+    used_items: set[int] = set()
+    pairs: list[tuple[int, int, int, str]] = []
+    for index, (text, given) in enumerate(items):
+        for pain_id, wording in known:
+            if not pain_id:
+                continue
+            score = _overlap(text, wording)
+            if score:
+                pairs.append((score, int(given == pain_id), index, pain_id))
+    pairs.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    for _score, _agree, index, pain_id in pairs:
+        if index in used_items or pain_id in used_ids:
+            continue
+        assigned[index] = pain_id
+        used_items.add(index)
+        used_ids.add(pain_id)
+    known_ids = {pain_id for pain_id, _ in known if pain_id}
+    for index, (_text, given) in enumerate(items):
+        if assigned[index]:
+            continue
+        if given and given in known_ids and given not in used_ids:
+            assigned[index] = given
+            used_ids.add(given)
+    return assigned
+
+
+def _id_from_ranked(text: str, ranked: Sequence[Any]) -> str:
+    """Take the id of the ranked pain with the same wording. Do not consume that id."""
+    exact = next(
+        (
+            item
+            for item in ranked
+            if str(getattr(item, "pain", "") or "") == text and str(getattr(item, "id", "") or "")
+        ),
+        None,
+    )
+    if exact is not None:
+        return str(exact.id)
+    best = 0
+    found = ""
+    for item in ranked:
+        pain_id = str(getattr(item, "id", "") or "")
+        score = _overlap(text, str(getattr(item, "pain", "") or ""))
+        if pain_id and score > best:
+            best = score
+            found = pain_id
+    return found if best else ""
+
+
+def _id_for(text: str, known: Sequence[tuple[str, str]], given: str = "") -> str:
+    """Match one service line to a pain. Wording wins; the model id only settles a tie or a miss."""
+    best = 0
+    ties: list[str] = []
+    for pain_id, wording in known:
+        if not pain_id:
+            continue
+        score = _overlap(text, wording)
+        if score > best:
+            best = score
+            ties = [pain_id]
+        elif score and score == best:
+            ties.append(pain_id)
+    if best:
+        return given if given in ties else ties[0]
+    if given and any(given == item[0] for item in known):
         return given
-    if match := PAIN_ID_RE.search(text or ""):
-        found = f"pain_{match.group(1)}"
-        if found not in used and any(found == item[0] for item in known):
-            return found
-    words = _words(text)
-    unused = [(pain_id, wording) for pain_id, wording in known if pain_id and pain_id not in used]
-    pool = unused or [(pain_id, wording) for pain_id, wording in known if pain_id]
-    if not pool:
-        return given
-    pain_id, _ = max(pool, key=lambda item: len(words & _words(item[1])))
-    return pain_id
+    return ""
 
 
 def carry_pain_ids(target: Any, source: Any) -> None:
-    """Copy pain ids onto rank scores, a ranking, or a service match. Missing ids are filled by wording."""
+    """Copy pain ids onto rank scores, a ranking, or a service match. Wording is matched first."""
     known = _known_pains(source)
     if not known or target is None:
         return
-    used: set[str] = set()
 
-    def stamp(item: Any, text_attr: str, id_attr: str) -> None:
-        text = str(getattr(item, text_attr, "") or "")
-        given = str(getattr(item, id_attr, "") or "")
-        found = _id_for(text, known, used, given)
-        if found:
-            setattr(item, id_attr, found)
-            used.add(found)
+    def apply(items: Sequence[Any], text_attr: str, id_attr: str) -> None:
+        pairs = [
+            (str(getattr(item, text_attr, "") or ""), str(getattr(item, id_attr, "") or ""))
+            for item in items
+        ]
+        for item, ident in zip(items, _assign_by_wording(pairs, known), strict=True):
+            setattr(item, id_attr, ident)
 
     if hasattr(target, "pains"):
-        for item in target.pains:
-            stamp(item, "pain", "id")
+        apply(target.pains, "pain", "id")
         return
     if hasattr(target, "ranked_pain_points"):
-        for item in target.ranked_pain_points:
-            stamp(item, "pain", "id")
+        apply(target.ranked_pain_points, "pain", "id")
+        ranked = target.ranked_pain_points
         if getattr(target, "lead_pain", None) is not None:
-            lead = target.lead_pain
-            match = next((item for item in target.ranked_pain_points if item.pain == lead.pain and item.id), None)
-            if match:
-                lead.id = match.id
-            else:
-                stamp(lead, "pain", "id")
+            target.lead_pain.id = _id_from_ranked(str(target.lead_pain.pain or ""), ranked)
         for item in getattr(target, "pains_to_defer", None) or []:
-            stamp(item, "pain", "id")
+            item.id = _id_from_ranked(str(item.pain or ""), ranked)
         for item in getattr(target, "passed_over", None) or []:
-            stamp(item, "pain", "id")
+            item.id = _id_from_ranked(str(item.pain or ""), ranked)
         return
     if hasattr(target, "headline_service"):
-        used.clear()
-        stamp(target.headline_service, "pain_addressed", "pain_id")
-        used.clear()
+        headline = target.headline_service
+        headline.pain_id = _id_for(str(headline.pain_addressed or ""), known, str(headline.pain_id or ""))
         for item in getattr(target, "shortlist", None) or []:
-            stamp(item, "pain_addressed", "pain_id")
-            used.clear()
+            item.pain_id = _id_for(str(item.pain_addressed or ""), known, str(item.pain_id or ""))
 
 
 def merge_repeated_pains(profile: BuyerPainProfile) -> None:

@@ -13,7 +13,13 @@ from leads_analyzer.crews.pain_points_crew.pain_points_crew import (
     PainPoint,
     StrategicPainPoint,
 )
-from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainPriorityMap, PainScores
+from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import (
+    DeferredPain,
+    PainPriorityMap,
+    PainScores,
+    PassedOverPain,
+    RatedPain,
+)
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import ServiceRecommendation
 from leads_analyzer.email_trace import collect_evidence, resolve
 from leads_analyzer.lead_pain import align, assign_pain_ids, carry_pain_ids, rank_pains
@@ -540,6 +546,102 @@ def test_a_ranking_does_not_keep_the_same_id_on_two_different_pains():
     by_wording = {item.pain: item.id for item in ranking.ranked_pain_points}
     assert by_wording["Showroom visits stall."] == "pain_1"
     assert by_wording["Quotes sit unanswered."] == "pain_2"
+
+
+def _rated(ident: str, text: str, score: float = 7.0) -> RatedPain:
+    return RatedPain(
+        id=ident,
+        pain=text,
+        category="operational",
+        buyer_impact_score=8.0,
+        service_opportunity_score=7.0,
+        priority_score=score,
+        matching_services=["Revenue Engine™"],
+    )
+
+
+def _ranking(*items: RatedPain, lead: RatedPain | None = None, passed: list[PassedOverPain] | None = None, deferred: list[DeferredPain] | None = None) -> PainPriorityMap:
+    ranked = list(items)
+    return PainPriorityMap(
+        ranked_pain_points=ranked,
+        lead_pain=lead or ranked[0],
+        lead_pain_reasoning="Because.",
+        pains_to_defer=deferred or [],
+        passed_over=passed or [],
+        strategic_note="",
+    )
+
+
+def _three_pains() -> BuyerPainProfile:
+    profile = _profile(
+        "Orders tracked by hand",
+        "Stock counts are late",
+        strategic=("Slow expansion to Abuja",),
+    )
+    assign_pain_ids(profile)
+    return profile
+
+
+def test_ranking_ids_follow_wording_when_the_model_puts_the_wrong_id_first():
+    profile = _three_pains()
+    ranking = _ranking(
+        _rated("pain_1", "Slow expansion to Abuja", 8.0),
+        _rated("pain_1", "Orders tracked by hand", 7.5),
+        _rated("pain_2", "Stock counts are late", 7.0),
+        lead=_rated("pain_1", "Slow expansion to Abuja", 8.0),
+    )
+    carry_pain_ids(ranking, profile)
+    assert [item.id for item in ranking.ranked_pain_points] == ["pain_3", "pain_1", "pain_2"]
+    assert ranking.lead_pain.id == "pain_3"
+
+
+def test_swapped_ranking_ids_are_corrected_by_wording():
+    profile = _three_pains()
+    ranking = _ranking(
+        _rated("pain_2", "Orders tracked by hand"),
+        _rated("pain_1", "Stock counts are late"),
+        _rated("pain_3", "Slow expansion to Abuja"),
+        lead=_rated("pain_2", "Orders tracked by hand"),
+    )
+    carry_pain_ids(ranking, profile)
+    assert [item.id for item in ranking.ranked_pain_points] == ["pain_1", "pain_2", "pain_3"]
+    assert ranking.lead_pain.id == "pain_1"
+
+
+def test_passed_over_keeps_the_ranked_pain_id_and_does_not_take_a_leftover_id():
+    profile = _three_pains()
+    ranking = _ranking(
+        _rated("pain_1", "Orders tracked by hand", 8.0),
+        _rated("pain_2", "Stock counts are late", 7.0),
+        lead=_rated("pain_2", "Stock counts are late", 7.0),
+        passed=[PassedOverPain(id="pain_1", pain="Orders tracked by hand", reason="Higher priority.")],
+    )
+    carry_pain_ids(ranking, profile)
+    assert [item.id for item in ranking.ranked_pain_points] == ["pain_1", "pain_2"]
+    assert ranking.passed_over[0].id == "pain_1"
+    assert ranking.lead_pain.id == "pain_2"
+
+
+def test_harbour_gifts_ranking_ids_follow_wording_and_leave_unmatched_ids_empty():
+    profile = _profile(
+        "Gift wrapping is done by hand",
+        "Delivery slots fill up late",
+        strategic=("No clear story for wholesale buyers",),
+    )
+    assign_pain_ids(profile)
+    ranking = _ranking(
+        _rated("pain_1", "No clear story for wholesale buyers", 8.2),
+        _rated("pain_2", "Gift wrapping is done by hand", 7.4),
+        _rated("pain_3", "A warehouse fire last Tuesday", 6.1),
+        lead=_rated("pain_1", "No clear story for wholesale buyers", 8.2),
+        deferred=[DeferredPain(id="pain_2", pain="Gift wrapping is done by hand", reason="Not urgent.", conversation_note="")],
+        passed=[PassedOverPain(id="pain_1", pain="No clear story for wholesale buyers", reason="Higher priority.")],
+    )
+    carry_pain_ids(ranking, profile)
+    assert [item.id for item in ranking.ranked_pain_points] == ["pain_3", "pain_1", ""]
+    assert ranking.lead_pain.id == "pain_3"
+    assert ranking.pains_to_defer[0].id == "pain_1"
+    assert ranking.passed_over[0].id == "pain_3"
 
 
 def test_as_judged_recheck_review_and_pain_ids_stay_together_after_the_group_2_merge():
