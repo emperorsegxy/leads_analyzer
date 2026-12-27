@@ -45,6 +45,7 @@ from leads_analyzer.paths import (
 from leads_analyzer.pipeline_logic import (
     MAX_EMAIL_ITERATIONS,
     TIMING_RULES,
+    checks_as_judged,
     clean_body,
     clean_subject,
     email_passes,
@@ -797,6 +798,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             validation = use_checkers_verdicts(
                 validation, task_text(validation_result, "criteria_check_task")
             )
+            as_judged = checks_as_judged(validation)
             validation = settle_timing(validation, self._dated_reason())
 
             recency_issues = email_recency_issues(
@@ -873,6 +875,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 **validation.model_dump(),
                 passed=passed,
                 reviewer_warnings=warnings,
+                as_judged=as_judged,
             )
             quality = email_quality_key(validation, passed=passed)
             snapshot = {
