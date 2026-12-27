@@ -237,8 +237,12 @@ def test_a_field_only_one_side_filled_in_isnt_a_conflict(line):
 
 
 def test_two_real_answers_still_conflict():
-    found = research("", report(conflicts="- Trading style: lead input `retail` vs research `wholesale`")).conflicts
-    assert [(c.lead_value, c.research_value) for c in found] == [("retail", "wholesale")]
+    found = research("", report(conflicts="- Where they are: lead input `Lekki, Lagos` vs research `Abuja`")).conflicts
+    assert [(c.label, c.research_value) for c in found] == [("Location", "Abuja")]
+
+
+def test_a_value_nobody_typed_isnt_the_leads():
+    assert research("", report(conflicts="- Trading style: lead input `retail` vs research `wholesale`")).conflicts == []
 
 
 # ── The year they began ──────────────────────────────────────────────
