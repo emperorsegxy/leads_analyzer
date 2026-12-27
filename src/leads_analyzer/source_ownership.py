@@ -8,9 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from leads_analyzer.company_identity import (
-    COUNTRY_ENDINGS,
     LEGAL_SUFFIXES,
-    PLACE_OR_COMMON,
     company_name_tokens,
     lead_identity,
     website_host,
@@ -29,20 +27,12 @@ SOCIAL_PATH_RE = re.compile(
 JOB_RE = re.compile(r"\b(?:jobs?|vacanc\w+|careers?|hiring|recruit\w*|apply)\b", re.IGNORECASE)
 DIRECTORY_RE = re.compile(r"\b(?:director(?:y|ies)|listing|listed|profile)\b", re.IGNORECASE)
 PROFILE_HOST_RE = re.compile(r"(?:^|\.)(?:similarweb|tracxn)\.", re.IGNORECASE)
-SKIP_ACCOUNTS = {"p", "posts", "status", "reel", "reels", "watch", "share", "company", "in", "jobs", "job"}
-NAME_JOIN_RE = re.compile(r"[^a-z0-9]+")
-# Words that often follow a company name in a sentence. They are not a longer company name.
-AFTER_NAME = {
-    "a", "an", "the", "and", "of", "in", "on", "at", "to", "for", "from", "with", "by", "as",
-    "is", "are", "was", "were", "has", "have", "had", "will", "can", "may",
-    "wins", "won", "cuts", "cut", "buys", "bought", "opens", "opened", "holds", "held",
-    "sells", "sold", "makes", "made", "posted", "posts", "hiring", "hires", "hired",
-    "launches", "launched", "lists", "listed", "received", "said", "says",
-    "grand", "new", "our", "their", "its", "this", "that",
-    "builds", "build", "makes", "make", "runs", "run", "offers", "offer",
-    "provides", "develops", "operates", "serves", "based", "located",
-    "founded", "started", "began", "helps", "works", "work",
+PATH_SEGMENTS = {
+    "p", "posts", "post", "status", "reel", "reels", "watch", "share",
+    "company", "in", "jobs", "job", "video", "videos", "photo", "photos",
 }
+NAME_JOIN_RE = re.compile(r"[^a-z0-9]+")
+WORD_RE = re.compile(r"[A-Za-z][\w'’-]+")
 
 
 def owned_tag(rule: str, page: str) -> str:
@@ -60,40 +50,49 @@ def _core_tokens(company_name: str) -> list[str]:
     return tokens
 
 
-JOB_AFTER = {
-    "sales", "officer", "manager", "executive", "associate", "supervisor", "assistant",
-    "director", "engineer", "developer", "analyst", "coordinator", "specialist",
-    "lead", "conversion", "hybrid", "jobs", "job", "careers", "hiring", "vacancy",
-    "site", "store", "team", "office",
-}
-
-
 def names_company(text: str, company_name: str) -> bool:
     """True when the text uses the company's name, including Co/Company, not just shared words."""
     core = _core_tokens(company_name)
-    if not core:
+    if not core or not text:
         return False
-    haystack = f" {_plain(text)} "
-    phrase = " ".join(core)
-    start = 0
-    followers = (
-        AFTER_NAME | PLACE_OR_COMMON | JOB_AFTER | set(COUNTRY_ENDINGS.values())
-        | {"nigeria", "kenya", "ghana", "lagos", "lekki"}
-    )
-    while True:
-        at = haystack.find(f" {phrase} ", start)
-        if at < 0:
-            return False
-        rest = haystack[at + len(phrase) + 2 :].split()
-        after = rest[0] if rest else ""
-        if after in LEGAL_SUFFIXES:
-            return True
-        # "Harbour Gift Baskets" is a different company. A job title or place after the name is not.
-        # "Harbour Gift Baskets" is a different company, even in lower case.
-        if after and after not in followers and after.isalpha() and len(after) > 2:
-            start = at + 1
+    pattern = re.compile(r"\b" + r"\W+".join(map(re.escape, core)) + r"\b", re.IGNORECASE)
+    for match in pattern.finditer(text):
+        rest = text[match.end() :]
+        # A legal suffix still belongs to the same company: "Harbour Gift Co".
+        while True:
+            suffix = re.match(r"^[\W_]*([A-Za-z][\w'’-]+)", rest)
+            if not suffix or suffix.group(1).lower() not in LEGAL_SUFFIXES:
+                break
+            rest = rest[suffix.end() :]
+        words = WORD_RE.findall(rest)
+        if _longer_company_name(words, company_name, text, rest):
             continue
         return True
+    return False
+
+
+def _longer_company_name(words: list[str], company_name: str, text: str, rest: str = "") -> bool:
+    """Positive evidence that the matched name is only the start of a different company."""
+    if not words:
+        return False
+    first = words[0]
+    if first.lower() in LEGAL_SUFFIXES:
+        return False
+    # "Harbour Gifts Baskets Ltd" or "harbour gifts baskets ltd"
+    if any(word.lower() in LEGAL_SUFFIXES for word in words[1:4]):
+        return True
+    # A comma or stop ends the name: "Harbour Homes, Nigeria".
+    if re.match(r"^\s*[,.;:!?/|–—-]", rest or ""):
+        return False
+    # Sentence case: "Harbour Gift Baskets raises" — a capitalised extra name word.
+    if first[:1].isupper():
+        nxt = words[1] if len(words) > 1 else ""
+        if not nxt or nxt[:1].islower():
+            return True
+    # Lower case: "harbour gift hampers" extends the name when the lead's own name is not written.
+    if first[:1].islower() and _plain(company_name) not in _plain(text):
+        return True
+    return False
 
 
 def _handles_in(text: str) -> set[str]:
@@ -102,7 +101,7 @@ def _handles_in(text: str) -> set[str]:
         account = posting_account(match.group(0))
         if account:
             found.add(account)
-    return {item for item in found if item and item not in SKIP_ACCOUNTS}
+    return {item for item in found if item and item not in PATH_SEGMENTS}
 
 
 def posting_account(address: str) -> str:
@@ -118,13 +117,20 @@ def posting_account(address: str) -> str:
     social = bool(SOCIAL_HOST_RE.search(host) or SOCIAL_PATH_RE.search(path))
     if not social:
         return ""
+    bits = [item for item in path.split("/") if item]
+    if not bits:
+        return ""
+    # linkedin.com/company/<name>
+    if "linkedin." in host and bits[0].lower() == "company" and len(bits) > 1:
+        return bits[1].lstrip("@").lower()
     if match := SOCIAL_PATH_RE.search(path):
         account = match.group(1).lstrip("@").lower()
-        return "" if account in SKIP_ACCOUNTS else account
-    bits = [item for item in path.split("/") if item]
-    if bits and bits[0].lower() not in SKIP_ACCOUNTS and not bits[0].startswith("p"):
-        return bits[0].lstrip("@").lower()
-    return ""
+        return "" if account in PATH_SEGMENTS else account
+    account = bits[0].lstrip("@").lower()
+    # Skip only a real path segment such as /p/, not an account whose name starts with p.
+    if account in PATH_SEGMENTS:
+        return ""
+    return account
 
 
 def known_handles(lead: Any, pages: Any = None) -> set[str]:
@@ -149,12 +155,7 @@ def known_handles(lead: Any, pages: Any = None) -> set[str]:
 def _source_text(pages: Any, addresses: Iterable[str]) -> tuple[str, str]:
     cited = [item for item in addresses if item]
     page = cited[0] if cited else ""
-    texts = []
-    if pages:
-        texts = pages.text_at(cited)
-        if not texts:
-            hosts = {website_host(item) for item in cited}
-            texts = [text for address, text in pages if website_host(address) in hosts]
+    texts = pages.text_at(cited) if pages else []
     return page, " ".join([*cited, *texts])
 
 
