@@ -47,6 +47,9 @@ WRITTEN_DAY_RE = re.compile(
 )
 JOB_ADDRESS_RE = re.compile(r"\b(?:jobs?|vacanc\w+|careers?)\b", re.IGNORECASE)
 
+# These change a listing's date when it's renewed, so the day isn't when the job went up.
+REFRESHES_RE = re.compile(r"(?:^|\.)(?:glassdoor|indeed|jooble|jobrapido|talent)\.")
+
 
 @dataclass(frozen=True)
 class Advert:
@@ -72,6 +75,7 @@ class PagesRead:
         self._pages: list[tuple[str, str]] = []  # Everything seen, search results included.
         self._opened: list[tuple[str, str]] = []  # Only the pages that were opened.
         self._posted: dict[str, date] = {}
+        self._about: dict[str, date] = {}
         self._adverts: dict[str, Advert] = {}
         self._outlines: dict[str, Outline] = {}
         self.searches: list[tuple[str, bool]] = []  # What was searched for, and whether it worked.
@@ -83,6 +87,7 @@ class PagesRead:
         self._pages.clear()
         self._opened.clear()
         self._posted.clear()
+        self._about.clear()
         self._adverts.clear()
         self._outlines.clear()
         self.searches.clear()
@@ -94,12 +99,18 @@ class PagesRead:
         posted: date | None = None,
         advert: Advert | None = None,
         outline: Outline | None = None,
+        about: date | None = None,
     ) -> None:
-        """`posted` is the day a job page gives for its advert, which often isn't in the text."""
+        """
+        `posted` is the day a job page gives for its advert, which often isn't in the text.
+        `about` is the month, when the page only says something like "2 months ago".
+        """
         self._pages.append((address, text))
         self._opened.append((address, text))
         if posted:
             self._posted[_address(address)] = posted
+        if about:
+            self._about[_address(address)] = about.replace(day=1)
         if advert:
             self._adverts[_address(address)] = advert
         if outline:
@@ -114,6 +125,25 @@ class PagesRead:
 
     def posted(self, address: str) -> date | None:
         return self._posted.get(_address(address))
+
+    def about(self, address: str) -> date | None:
+        return self._about.get(_address(address))
+
+    def gives_day(self, day: date, addresses: Iterable[str], today: date) -> bool:
+        """Whether one of these pages was opened and shows this day itself, not just a search result for it."""
+        wanted = {_address(item) for item in addresses if not REFRESHES_RE.search(website_host(item))}
+        if any(abs((self._posted[item] - day).days) <= 1 for item in wanted if item in self._posted):
+            return True
+        return any(day in _days_in(text, today) for address, text in self._opened if _address(address) in wanted)
+
+    def year_source(self, year: str, lead: Any) -> str:
+        """The page that says the company began in this year, its own site first."""
+        home = website_host(lead_identity(lead)["company_website"])
+        near = re.compile(
+            rf"\b(?:founded|established|incorporated|registered|began|started|since|est)\b[^.!?\n]{{0,80}}\b{year}\b", re.IGNORECASE
+        )
+        found = [address for address, text in self._pages if address and near.search(text)]
+        return next((item for item in found if home and website_host(item) == home), found[0] if found else "")
 
     def site(self, website: str) -> list[tuple[str, str, Outline]]:
         """The pages of one site that were opened: the address, the text and the outline."""

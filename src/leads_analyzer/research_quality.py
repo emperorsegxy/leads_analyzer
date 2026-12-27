@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any, Mapping
 
@@ -26,7 +26,7 @@ from leads_analyzer.company_identity import (
     line_is_not_this_company,
     mentions_lead_company,
 )
-from leads_analyzer.pages_read import PagesRead
+from leads_analyzer.pages_read import JOB_ADDRESS_RE, PagesRead
 from leads_analyzer.signal_recency import (
     AS_OF_TAG_RE,
     DATE_TAG_RE,
@@ -204,6 +204,7 @@ RENDERED_CONFLICT_RE = re.compile(
     r"lead input `([^`]+)` vs research(?: \w+){0,3} `([^`]+)`",
     re.IGNORECASE,
 )
+SOURCES_DISAGREE_RE = re.compile(r"one source says `([^`]+)`(?: \(([^)]*)\))?, another says `([^`]+)`(?: \(([^)]*)\))?", re.IGNORECASE)
 WEBSITE_LABEL_RE = re.compile(
     r"(?:\*\*)?(?:website|company website|official site|url)(?:\*\*)?\s*:\s*"
     r"(\S+)",
@@ -233,6 +234,8 @@ class FactConflict:
     label: str
     lead_value: str
     research_value: str
+    # The page behind each value, when two sources disagree and the lead gave nothing.
+    sources: tuple[str, ...] = ()
 
     def render(self) -> str:
         if self.field in {"contact_title", "contact_name", "contact_role"}:
@@ -241,6 +244,12 @@ class FactConflict:
                 f"`{self.research_value}`. Treat this contact role as disputed; "
                 f"do not attribute a title from research and do not overwrite "
                 f"the lead contact."
+            )
+        if self.sources:
+            one, other = (f"`{value}`" + (f" ({link})" if link else "") for value, link in zip((self.lead_value, self.research_value), self.sources, strict=True))
+            return (
+                f"- {self.label}: one source says {one}, another says {other}. Treat this field "
+                f"as disputed; do not pick either figure silently."
             )
         return (
             f"- {self.label}: lead input `{self.lead_value}` vs research "
@@ -1425,10 +1434,21 @@ def _lead_founding_year(data: dict[str, str]) -> str:
     match = YEAR_FOUNDED_RE.search(notes)
     if match:
         return match.group(1)
+    match = re.search(r"\b(?:trading|operating|open|in business|started|began) (?:since |in )?(?:about |around )?((?:19|20)\d{2})\b", notes, re.IGNORECASE)
+    if match:
+        return match.group(1)
     match = re.search(r"\b(19|20)\d{2}\b", notes)
     if match and re.search(r"found", notes, re.IGNORECASE):
         return match.group(0)
     return ""
+
+
+def _other_year(found: str, lead_year: str, data: Mapping[str, str]) -> bool:
+    """Whether this isn't the lead's year. "About 2015" and 2016 are the same."""
+    about = re.search(rf"\b(?:about|around|circa|roughly|c\.?) ?{lead_year}\b", data.get("notes") or "", re.IGNORECASE)
+    if about and found.isdigit():
+        return abs(int(found) - int(lead_year)) > 1
+    return found != lead_year
 
 
 def extract_research_founding_years(report: str) -> list[str]:
@@ -1462,7 +1482,7 @@ def detect_founding_year_conflicts(lead: Any, report: str) -> list[FactConflict]
         return []
     conflicts: list[FactConflict] = []
     for research_year in extract_research_founding_years(report):
-        if research_year != lead_year:
+        if _other_year(research_year, lead_year, data):
             conflicts.append(
                 FactConflict(
                     field="founding_year",
@@ -1514,9 +1534,10 @@ def rewrite_disputed_founding_year_header(
             continue
         prefix = match.group(1)
         out.append(
-            f"{prefix}**Year Founded:** disputed — lead input {lead_year} vs "
-            f"research {research_year}. Treat this field as disputed; do not "
-            f"treat the lead year as confirmed."
+            f"{prefix}**Year Founded:** disputed — "
+            + (f"one source says {lead_year}, another {research_year}" if founding.sources else f"lead input {lead_year} vs research {research_year}")
+            + ". Treat this field as disputed; do not "
+            + ("treat either year as confirmed." if founding.sources else "treat the lead year as confirmed.")
         )
     return "\n".join(out).rstrip() + ("\n" if report else "")
 
@@ -1540,7 +1561,7 @@ def extract_model_conflict_lines(report: str) -> list[str]:
         if _is_markdown_table_header_or_separator(stripped):
             continue
         if (
-            re.search(r"conflict|vs\.?|versus|lead input|lead:", stripped, re.IGNORECASE)
+            re.search(r"conflict|vs\.?|versus|lead input|lead:|one source says", stripped, re.IGNORECASE)
             or MODEL_SIDE_RE.match(stripped)
             or re.search(r":\**\s*$", stripped)
         ):
@@ -1629,10 +1650,46 @@ def _lead_side(field: str, lead: Mapping[str, str] | None) -> str:
     return lead.get("company_website" if field == "website" else field, "").strip()
 
 
+def _settle_sides(conflict: FactConflict, given: Mapping[str, str], lead: Any, pages: PagesRead | None) -> FactConflict | None:
+    """
+    The compiler sometimes says the lead gave a value that nobody typed. Only a value the lead
+    has can be the lead's side. Otherwise two sources disagree, and both are named.
+    """
+    field = conflict.field
+    if field == "model_conflict":
+        # It didn't say which field this is, so it only counts when somebody typed that value.
+        said = _normalize_text(conflict.lead_value)
+        typed = next((name for name, value in given.items() if said and said in _normalize_text(str(value))), "")
+        if not typed and given.get("location") and not texts_conflict(given["location"], conflict.lead_value):
+            typed = "location"
+        if typed == "location":
+            # One can be inside the other, such as Lekki, Lagos and the cities a company delivers to.
+            if not texts_conflict(given["location"], conflict.research_value):
+                return None
+            return replace(conflict, field="location", label="Location", lead_value=given["location"])
+        return conflict if typed else None
+    if field == "founding_year":
+        years = re.findall(r"\b(?:19|20)\d{2}\b", f"{conflict.lead_value} {conflict.research_value}")
+        if mine := _lead_founding_year(dict(given)):
+            others = [year for year in years if _other_year(year, mine, given)]
+            return replace(conflict, lead_value=mine, research_value=others[0]) if others else None
+        both = list(dict.fromkeys(years))[:2]
+        if len(both) < 2:
+            return None
+        links = tuple(pages.year_source(year, lead) if pages else "" for year in both) if not conflict.sources else conflict.sources
+        return replace(conflict, lead_value=both[0], research_value=both[1], sources=links)
+    if field != "contact_role" and (mine := _lead_side(field, given)):
+        conflict = replace(conflict, lead_value=mine)
+        if field == "location" and not texts_conflict(mine, conflict.research_value):
+            return None
+    return conflict
+
+
 def merge_model_conflicts(
     conflicts: list[FactConflict],
     report: str,
     lead: Any = None,
+    pages: PagesRead | None = None,
 ) -> list[FactConflict]:
     merged = list(conflicts)
     given = _as_mapping(lead) if lead is not None else None
@@ -1661,7 +1718,10 @@ def merge_model_conflicts(
         lead_value = ""
         research_value = line
         rendered = RENDERED_CONFLICT_RE.search(line)
-        if rendered:
+        links: tuple[str, ...] = ()
+        if sides := SOURCES_DISAGREE_RE.search(line):
+            lead_value, research_value, links = sides[1], sides[3], (sides[2] or "", sides[4] or "")
+        elif rendered:
             lead_value, research_value = rendered.group(1), rendered.group(2)
         elif field == "founding_year" and len(years) >= 2:
             lead_value, research_value = years[0], years[1]
@@ -1673,13 +1733,19 @@ def merge_model_conflicts(
             label=label if field != "founding_year" else "Year founded",
             lead_value=lead_value or _lead_side(field, given),
             research_value=research_value,
+            sources=links,
         )
         if not conflict.lead_value:
             continue
         if not _is_real_conflict(field, conflict, given):
             continue
+        if given is not None:
+            settled = _settle_sides(conflict, given, lead, pages)
+            if settled is None or settled.field in known_fields:
+                continue
+            conflict = settled
         merged.append(conflict)
-        known_fields.add(field)
+        known_fields.add(conflict.field)
     return merged
 
 
@@ -2442,6 +2508,38 @@ def use_page_days(texts: Iterable[str], today: date, pages: PagesRead | None) ->
     return texts
 
 
+def settle_job_dates(text: str, today: date, pages: PagesRead | None) -> str:
+    """
+    A job's exact day only stands when the advert's own page was opened and gives it. Search
+    results are often a day or a month out, and some sites change the date when a job is renewed.
+    Then only the month is kept. A line with no date gets the one its advert's page gives.
+    """
+    if not pages:
+        return text
+    fixed = []
+    for line in text.split("\n"):
+        links = extract_urls(line)
+        if not links or not _looks_like_claim(line) or HEADING_RE.match(line.strip()) or not all(JOB_ADDRESS_RE.search(u) for u in links):
+            fixed.append(line)
+            continue
+        bare = strip_recency_tags(line)
+        span = parse_as_of_period(bare)
+        if span and span[0] == span[1] and not pages.gives_day(span[0], links, today):
+            bare = _swap_day(bare, span[0], None)
+            if not parse_as_of_period(bare):
+                bare = f"{bare} [as-of: {span[0]:%Y-%m}]"
+            line = bare
+        elif not span and len(links) == 1:
+            posted, about = pages.posted(links[0]), pages.about(links[0])
+            tag = f"[date: {posted}]" if posted and pages.gives_day(posted, links, today) else ""
+            if not tag and (rough := posted or about):
+                tag = f"[as-of: {rough:%Y-%m}]"
+            if tag:
+                line = re.sub(r"\s*(?:\[undated[^\]]*\]|\(undated[^)]*\)|,? ?date undated(?: and not confirmed recent)?)", "", bare).rstrip() + f" {tag}"
+        fixed.append(line)
+    return "\n".join(fixed)
+
+
 def _swap_day(line: str, day: date, right: date | None) -> str:
     """Puts the right day in place of a wrong one, or takes the wrong one out."""
     if right:
@@ -2756,7 +2854,8 @@ def restore_month_heading_dates(text: str, today: str | date | None = None) -> s
 
 
 JOB_PAGE_RE = re.compile(r"\b(?:jobs?|vacanc\w+|careers?|hiring|recruit\w*|apply)\b", re.IGNORECASE)
-_ROLE = r"[A-Z][\w./'-]*(?:(?:\s+|\s*[,&/]\s*)(?:and|of|to|&|[A-Z][\w./'-]*)){0,6}"
+# A role stays on one line. The line above it is often another job's title.
+_ROLE = r"[A-Z][\w./'-]*(?:(?:[ \t]+|[ \t]*[,&/][ \t]*)(?:and|of|to|&|[A-Z][\w./'-]*)){0,6}"
 MAX_ADVERTS = 8
 
 
@@ -2778,7 +2877,7 @@ def job_adverts(pages: PagesRead | None, lead: Any, report: str = "") -> list[tu
         if fits and day >= own.get(_role_key(item.role), ("", "", ""))[1]:
             own[_role_key(item.role)] = (item.role, day, item.link)
     company = rf"(?i:{name})(?:\s+(?i:limited|ltd|plc|inc|llc))?\b\.?"
-    advert = re.compile(rf"(?P<role>{_ROLE})\s+at\s+{company}|{company}\s+(?i:hiring|recruits?)\s+(?P<sought>{_ROLE})")
+    advert = re.compile(rf"(?P<role>{_ROLE})\s+(?:at|[-–|])\s+{company}|{company}\s+(?i:hiring|recruits?)\s+(?P<sought>{_ROLE})")
     found: dict[str, tuple[str, str, str]] = {}
     for address, text in pages:
         # A person's profile also says "Sales Manager at", but it isn't an advert.
@@ -2808,6 +2907,10 @@ def job_adverts(pages: PagesRead | None, lead: Any, report: str = "") -> list[tu
                 day = f"{span[0]:%Y-%m-%d}" if span[0] == span[1] else f"{span[0]:%Y-%m}"
             if posted := pages.posted(address):
                 day = posted.isoformat()
+            elif about := pages.about(address):
+                day = f"{about:%Y-%m}"
+            if len(day) == 10 and not pages.gives_day(date.fromisoformat(day), [address], date.today()):
+                day = day[:7]  # Only a search result gives the day, and those are often wrong.
             key = _role_key(role)
             if key not in found or day > found[key][1]:
                 found[key] = (role, day, address)
@@ -2829,18 +2932,23 @@ def add_job_adverts(report: str, pages: PagesRead | None, lead: Any) -> str:
         lines += ["", "## Hiring"]
         at = len(lines) - 1
     end = next((i for i in range(at + 1, len(lines)) if HEADING_RE.match(lines[i])), len(lines))
-    # A role the agents listed with no date gets the date its advert gives.
+    # A role the agents listed with no date gets the date its advert gives. An entry can run over
+    # several lines, such as the role, then its date, then its link.
     dated = [_role_key(role) for role, day, _ in adverts if day]
+    entries: list[list[str]] = []
+    for line in lines[at + 1 : end]:
+        starts = not entries or not line.strip() or re.match(r"^(?:[-*]|\d+\.)\s", line)
+        entries.append([line]) if starts else entries[-1].append(line)
     section = [
         line
-        for line in lines[at + 1 : end]
+        for entry in entries
+        for line in entry
         if not (
-            _looks_like_claim(line)
-            and not parse_as_of_period(line)
-            and any(re.search(rf"\b{re.escape(role)}\b", _normalize_text(line)) for role in dated)
+            not parse_as_of_period("\n".join(entry))
+            and any(re.search(rf"\b{re.escape(role)}\b", _normalize_text(URL_RE.sub(" ", " ".join(entry)))) for role in dated)
         )
     ]
-    listed = _normalize_text(" ".join(section))
+    listed = _normalize_text(URL_RE.sub(" ", " ".join(section)))
     new = [
         f"- {role} (" + (f"job advert) [date: {day}]" if day else "job advert, date not shown)") + f" [source: {link}]"
         for role, day, link in adverts
@@ -2862,7 +2970,7 @@ def add_advert_signals(signals: str, report: str, pages: PagesRead | None, lead:
     company = lead_identity(lead)["company_name"]
     recent = [
         item for item in job_adverts(pages, lead, report)
-        if item[1] and len(item[1]) == 10 and 0 <= (today - date.fromisoformat(item[1])).days <= 365
+        if item[1] and 0 <= (today - date.fromisoformat(f"{item[1]}-01"[:10])).days <= 365
     ][:MAX_ADVERT_SIGNALS]
     lines = signals.splitlines()
     for role, day, link in recent:
@@ -2912,6 +3020,8 @@ FACT_LINE_RE = {
     "revenue": re.compile(r"^[\s\-*]*(?:annual )?revenue(?: range)?[\s*]*:[\s*]*(.+)$", re.IGNORECASE),
 }
 NOT_ON_PAGE = "[unverified: the linked page doesn't say this]"
+# "google.com/goto?url=…" and a page of results aren't where a fact comes from.
+SEARCH_PAGE_RE = re.compile(r"^https?://(?:www\.)?(?:google|bing|duckduckgo)\.[a-z.]+/", re.IGNORECASE)
 
 
 def _fact_on_page(fact: str, value: str, text: str) -> bool:
@@ -2948,11 +3058,11 @@ def check_fact_sources(report: str, pages: PagesRead | None, lead: Any) -> str:
         if not links or line_is_inference(line) or GAP_HINT_RE.search(value) or re.search(r"\bnot found\b|\bunknown\b", value, re.IGNORECASE):
             fixed.append(line)
             continue
-        if not any(_fact_on_page(fact, value, text) for text in pages.text_at(links)):
+        if not any(_fact_on_page(fact, value, text) for text in pages.text_at(u for u in links if not SEARCH_PAGE_RE.match(u))):
             other = next(
                 (
                     address for address, text in pages
-                    if address and _fact_on_page(fact, value, text)
+                    if address and not SEARCH_PAGE_RE.match(address) and _fact_on_page(fact, value, text)
                     and ((home and _website_host(address) == home) or mentions_lead_company(text, identity))
                 ),
                 "",
@@ -3037,6 +3147,7 @@ def review_research(
         cleaned = add_founding_year(cleaned, pages, lead)
         cleaned = check_fact_sources(cleaned, pages, lead)
     cleaned, recent_signals = use_page_days([cleaned, recent_signals], as_of, pages)
+    cleaned, recent_signals = (settle_job_dates(text, as_of, pages) for text in (cleaned, recent_signals))
     cleaned = rewrite_unknown_revenue(cleaned)
     cleaned = rewrite_guessed_conflict_resolutions(cleaned)
     cleaned = strip_false_unverified_labels(cleaned)
@@ -3067,7 +3178,7 @@ def review_research(
     conflicts: list[FactConflict] = []
     if lead is not None:  # The compile step checks its own report first, before there's a lead to compare.
         conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
-        conflicts = merge_model_conflicts(conflicts, labelled, lead)
+        conflicts = merge_model_conflicts(conflicts, labelled, lead, pages)
         labelled = rewrite_disputed_founding_year_header(labelled, conflicts)
         labelled = inject_conflict_section(labelled, conflicts)
     contradictions = detect_contradictions(labelled, annotated_signals)

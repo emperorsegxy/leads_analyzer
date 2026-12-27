@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from urllib.parse import urljoin
 
@@ -19,7 +19,7 @@ from bs4 import BeautifulSoup
 from crewai_tools import ScrapeWebsiteTool
 from crewai_tools.security.safe_path import validate_url
 
-from leads_analyzer.pages_read import Advert, Outline, pages, written_days
+from leads_analyzer.pages_read import AGE_DAYS, AGE_RE, Advert, Outline, pages, written_days
 
 # The longest useful page in real runs was about 32,000 characters.
 MAX_CHARACTERS = 40_000
@@ -32,6 +32,20 @@ READABLE = re.compile(r"^(text/|application/(.+\+)?(xml|json)\b|$)")
 # "Posted on Wed 09th Oct, 2019" on a job page that keeps the date out of its data.
 POSTED_RE = re.compile(r"\b(?:date )?posted(?: on)?\s*:?\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)\w*,?\s+)?([^\n]{6,24})", re.IGNORECASE)
 JOB_PAGE_RE = re.compile(r"jobs?\b|vacanc|career", re.IGNORECASE)
+
+
+# After this a job page lists other jobs, each with its own age.
+OTHER_JOBS_RE = re.compile(r"\b(?:similar|related|other|more|explore|recommended|recent) (?:\w+ )?(?:jobs?|roles|vacancies|openings|postings)\b", re.IGNORECASE)
+
+
+def rough_month(text: str, today: date) -> date | None:
+    """The month a job went up, from a page that only says how long ago that was."""
+    own = OTHER_JOBS_RE.split(text, maxsplit=1)[0][:4000]
+    ages = {(int(age[1]), (age[2] or age[3])[0].lower()) for age in AGE_RE.finditer(own)}
+    if len(ages) != 1:
+        return None
+    ((number, unit),) = ages
+    return (today - timedelta(days=number * AGE_DAYS[unit])).replace(day=1)
 
 
 def _day(value: Any) -> date | None:
@@ -143,7 +157,8 @@ class GuardedScrapeTool(ScrapeWebsiteTool):
             written = [days for line in POSTED_RE.findall(text) for _, days in written_days(line, date.today())[:1]]
             days = set().union(*written)
             posted = days.pop() if len(days) == 1 else None
+        about = None if posted or not JOB_PAGE_RE.search(address) else rough_month(text, date.today())
         if posted:
             text = f"Date posted: {posted}\n{text}"
-        pages.add(address, text, posted, advert, shape)
+        pages.add(address, text, posted, advert, shape, about)
         return "The following text is scraped website content:\n\n" + text
