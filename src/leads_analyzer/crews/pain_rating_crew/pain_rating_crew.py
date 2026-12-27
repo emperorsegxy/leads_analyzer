@@ -35,6 +35,7 @@ class RatedPain(BaseModel):
     priority_score: float           # weighted: (buyer * 0.55) + (opportunity * 0.45)
     matching_services: list[str]
     urgency: int | None = None      # missing from runs made before it was kept
+    service_fit: int | None = None  # the same
 
 
 class PassedOverPain(BaseModel):

@@ -536,3 +536,54 @@ def test_an_advert_for_a_general_manager_of_marketing_isnt_market_news():
     advert = "- General Manager Sales and Marketing [date: 2024-05-06] [source: https://jobs.example/harbour-homes]"
     found = review_research(report() + f"\n## Hiring\n{advert}\n", lead=LEAD, today="2026-12-26").report
     assert "General Manager Sales and Marketing" in report_for_downstream(found)
+
+
+# ── Job adverts the agents read but left out ─────────────────────────
+
+JOBS = "https://jobs.example.ng/harbour-homes"
+
+
+def hiring(text, *seen, lead=BUILDER):
+    found = review_research(text, lead=lead, today="2026-12-26", pages=read(HOME, *seen)).report
+    return found.split("Hiring")[1].split("\n## ")[0].split("\n---")[0] if "Hiring" in found else ""
+
+
+def test_adverts_that_were_read_reach_the_report_with_their_dates():
+    listed = hiring(
+        report() + "\n## 8. Hiring\n- **None found**\n## 9. Research Gaps\n- Revenue\n",
+        (JOBS, "Sales Associate at Harbour Homes Limited - Lagos Posted on Thu 14th Aug, 2025. Apply"),
+        (JOBS + "/2", "Junior Facility Manager at Harbour Homes July, 2023 | Jobs"),
+        (JOBS + "/3", "Harbour Homes Ltd hiring Project Manager in Lagos. Full-time role."),
+    )
+    assert "None found" not in listed and "Research Gaps" not in listed
+    assert "Sales Associate (job advert) [date: 2025-08-14]" in listed
+    assert "Junior Facility Manager (job advert) [date: 2023-07]" in listed
+    assert "Project Manager (job advert, date not shown)" in listed
+
+
+def test_an_advert_already_listed_isnt_repeated():
+    listed = hiring(
+        report() + f"\n## Hiring\n- Sales Associate [date: 2025-08-14] [source: {JOBS}]\n",
+        (JOBS, "Sales Associate at Harbour Homes. Job posted 14 Aug 2025"),
+    )
+    assert listed.count("Sales Associate") == 1
+
+
+@pytest.mark.parametrize(
+    "address, text",
+    [
+        # A person's profile, a page about its people, and a page listing jobs without naming one.
+        ("https://ng.network.example/in/ada", "Ada Obi. Sales Manager at Harbour Homes. Find jobs"),
+        ("https://people.example.ng/harbour", "Ada Obi, General Manager at Harbour Homes. Lagos"),
+        (JOBS, "Browse Job Vacancies at Harbour Homes and apply today"),
+        # The company of the same name in New York.
+        ("https://jobs.example/ny", "Sales Associate at Harbour Homes, Brooklyn. Apply for this job"),
+    ],
+)
+def test_other_mentions_of_a_role_arent_adverts(address, text):
+    assert "job advert" not in hiring(report(), (address, text))
+
+
+def test_a_bare_year_near_an_advert_isnt_its_date():
+    listed = hiring(report(), (JOBS, "Hiring: Personal Assistant at Harbour Homes Limited - Salary. Jobs in Lagos 2026"))
+    assert "Personal Assistant (job advert, date not shown)" in listed

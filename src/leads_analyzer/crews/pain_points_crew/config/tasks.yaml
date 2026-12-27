@@ -242,7 +242,14 @@ pain_points_synthesis_task:
     Never label an inference Observed. Absence claims and operational
     specifics that the cited research line does not state stay inferred.
     Drop any pain that reuses a
-    claim tagged [not this company]. Identify the single most urgent pain — the one most
+    claim tagged [not this company].
+
+    Both agents may have found the same problem. If an operational pain
+    and a strategic challenge would be fixed by the same change, keep one
+    entry, in the list where its wording is most specific, and leave the
+    other out. Fewer distinct pains are better than the same one twice.
+
+    Identify the single most urgent pain — the one most
     likely to make this buyer pick up the phone or reply to an email
     today. primary_trigger must rest on a sourced signal dated within 12
     months of {today}. If the only available hooks are stale or undated,
@@ -278,7 +285,8 @@ pain_points_synthesis_task:
     - strategic_pain_points: list of pain points, each with description,
       urgency (high/medium/low), driver, evidence_type (observed|inferred),
       source_signal, and catalogue_relevance (maps to [service name] |
-      outside catalogue), copied from the earlier tasks
+      outside catalogue), copied from the earlier tasks, without any that
+      repeat an operational pain. The list can be empty
     - primary_trigger: the single most urgent pain likely to drive buying
       intent right now, in 1-2 sentences
     - messaging_angle: how to frame our value in the language of their

@@ -17,7 +17,7 @@ company_profile_task:
       and prefer the fullest sourced title. A job advert names a role,
       not a person, so it never goes in the roster.
     - Hiring: any roles advertised, each with the date it was posted and
-      its link
+      its link. Run one search for "{company_name} jobs" to find them
     - A 2-3 sentence summary of what the company does and who it serves
 
     Use the company website ({company_website}) as your primary source,

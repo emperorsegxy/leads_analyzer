@@ -3,11 +3,20 @@
 import pytest
 
 from leads_analyzer.catalogue import format_catalogue_for_prompt
-from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import PainPriorityMap, PainScores
+from leads_analyzer.crews.pain_points_crew.pain_points_crew import BuyerPainProfile
+from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import (
+    PainPriorityMap,
+    PainScores,
+)
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
     ServiceRecommendation,
 )
-from leads_analyzer.lead_pain import align, choose_service, rank_pains
+from leads_analyzer.lead_pain import (
+    align,
+    choose_service,
+    merge_repeated_pains,
+    rank_pains,
+)
 
 CATALOGUE = format_catalogue_for_prompt()
 
@@ -195,3 +204,105 @@ def test_a_matching_pick_is_left_alone():
     before = (ranking.model_copy(deep=True), pick.model_copy(deep=True))
     assert align(ranking, pick) is False
     assert (ranking, pick) == before
+
+
+# ── Only lead with a problem we can fix ──────────────────────────────
+
+COMMISSIONS = pain("Commissions go missing between partners and sales", (8, 7, 8), (2, 3, 2), ["Partner Finder™"])
+WEBSITE = pain("One generic page serves four kinds of buyer", (6, 6, 7), (6, 6, 6), ["Content Command Centre™"])
+
+
+def test_a_problem_we_can_fix_beats_a_more_urgent_one_we_cant():
+    """A real run offered to find new partners as the answer to unpaid commissions."""
+    result = rank(COMMISSIONS, WEBSITE)
+    assert result.lead_pain.pain == WEBSITE["pain"]
+    # Even when the other one has the higher score.
+    result = rank(pain("Unfixable", (10, 10, 10), (4, 9, 9)), WEBSITE)
+    assert result.lead_pain.pain == WEBSITE["pain"]
+    [passed] = result.passed_over
+    assert passed.reason == "Our best service for it scored 4 out of 10 for fit, and a lead pain needs at least 5."
+
+
+def test_urgency_still_decides_between_problems_we_can_fix():
+    urgent = pain("Urgent", (7, 7, 7), (5, 5, 5))
+    assert rank(WEBSITE, urgent).lead_pain.pain == "Urgent"
+
+
+def test_with_nothing_that_fits_the_highest_priority_leads():
+    result = rank(COMMISSIONS, pain("Next", (6, 6, 6), (4, 4, 4)))
+    assert result.lead_pain.pain == COMMISSIONS["pain"]
+    assert result.lead_pain.service_fit == 2
+
+
+def test_a_service_that_scored_too_low_gives_way():
+    ranking = rank(COMMISSIONS)
+    ranking.ranked_pain_points += rank(WEBSITE).ranked_pain_points
+    pick = advice(
+        service("Partner Finder™", COMMISSIONS["pain"], 5, 3),
+        service("Content Command Centre™", WEBSITE["pain"], 6, 5),
+        service("Google My Name™", WEBSITE["pain"], 6, 4),
+        service("Market Mapper™", "Too weak to offer", 3, 8),
+    )
+    assert align(ranking, pick) is True
+    assert pick.headline_service.service_name == "Content Command Centre™"
+    assert [s.service_name for s in pick.shortlist] == ["Google My Name™"]
+    assert "only 5 for fit and 3 for impact" in pick.recommendation_reasoning
+    assert ranking.lead_pain.pain == WEBSITE["pain"]
+
+
+def test_a_weak_service_still_leads_when_there_is_nothing_better():
+    ranking = rank(COMMISSIONS)
+    pick = advice(service("Partner Finder™", COMMISSIONS["pain"], 5, 3))
+    assert align(ranking, pick) is False
+    assert pick.headline_service.service_name == "Partner Finder™"
+
+
+def test_a_shortlisted_service_isnt_also_one_to_avoid():
+    pick = advice(ROUTING, service("Authority Builder™", AUTHORITY, 7, 6))
+    align(rank(HANDOFF), pick)
+    assert pick.services_to_avoid == ["Market Mapper™: no need"]
+
+
+# ── The same problem found twice ─────────────────────────────────────
+
+
+def profile(operational, strategic):
+    def entry(item, extra):
+        text, urgency, evidence = item
+        return {
+            "description": text, "urgency": urgency, "evidence_type": evidence, extra: "Why.",
+            "source_signal": f"From {evidence}", "catalogue_relevance": "outside catalogue",
+        }  # fmt: skip
+
+    return BuyerPainProfile(
+        buyer_context="c", primary_trigger="t", messaging_angle="m", discovery_questions=[],
+        operational_pain_points=[entry(p, "consequence") for p in operational],
+        strategic_pain_points=[entry(p, "driver") for p in strategic],
+    )  # fmt: skip
+
+
+HANDOVER = "Leads from realtors, the diaspora desk and the website arrive separately, so buyer handoff and commission reconciliation become manual."
+HANDOVER_AGAIN = "Much of the pipeline arrives through realtors and a diaspora desk, which means buyer handoff and commission reconciliation are manual and exposed."
+DIFFERENT = "Diaspora buyers wait while sales, legal and finance pass documents between them by email."
+
+
+def test_the_same_problem_in_other_words_is_kept_once():
+    found = profile([(HANDOVER, "medium", "inferred"), (DIFFERENT, "low", "inferred")], [(HANDOVER_AGAIN, "High", "inferred")])
+    merge_repeated_pains(found)
+    assert [p.description for p in found.operational_pain_points] == [HANDOVER, DIFFERENT]
+    assert found.strategic_pain_points == []
+    assert found.operational_pain_points[0].urgency == "High"
+
+
+def test_what_was_seen_wins_over_a_guess():
+    found = profile([(HANDOVER, "high", "inferred")], [(HANDOVER_AGAIN, "low", "Observed")])
+    merge_repeated_pains(found)
+    [kept] = found.operational_pain_points
+    assert (kept.description, kept.evidence_type, kept.source_signal) == (HANDOVER_AGAIN, "Observed", "From Observed")
+    assert kept.urgency == "high"
+
+
+def test_short_or_different_problems_are_left_alone():
+    found = profile([("Late handover.", "high", "inferred")], [("Late handover costs.", "high", "inferred"), (DIFFERENT, "low", "inferred")])
+    merge_repeated_pains(found)
+    assert (len(found.operational_pain_points), len(found.strategic_pain_points)) == (1, 2)
