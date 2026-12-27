@@ -16,6 +16,7 @@ from leads_analyzer.pipeline_logic import (
     email_passes,
     limit_disputed_contact,
     qualification_total,
+    settle_verdict,
     use_checkers_verdicts,
 )
 from leads_analyzer.research_quality import (
@@ -587,3 +588,72 @@ def test_other_mentions_of_a_role_arent_adverts(address, text):
 def test_a_bare_year_near_an_advert_isnt_its_date():
     listed = hiring(report(), (JOBS, "Hiring: Personal Assistant at Harbour Homes Limited - Salary. Jobs in Lagos 2026"))
     assert "Personal Assistant (job advert, date not shown)" in listed
+
+
+# ── Problems from the first real runs, kept from coming back ─────────
+
+
+def test_products_under_a_heading_with_the_word_revenue_are_kept():
+    text = report() + (
+        "\n### Development Products (Core Revenue Lines)\n"
+        "- Quay Heights [source: https://harbourhomes.example/quay]\n"
+        "- Palm Court [source: https://harbourhomes.example/palm]\n"
+    )
+    found = review_research(text, lead=LEAD, today="2026-12-26").report
+    assert "Quay Heights" in found and "Palm Court" in found
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "LinkedIn shows 51-200 staff [as-of: 2026-12-26] [source: https://network.example/harbour]",
+        "No active job postings could be found [date: 2026-12-26] [source: https://harbourhomes.example]",
+        "New website relaunched [date: 2026-12-26]",
+        "The story page describes 13 communities [date: 2026-12-26] [source: https://harbourhomes.example/about]",
+    ],
+)
+def test_the_day_of_the_run_doesnt_make_something_recent(line):
+    found = review_research(report(CLAIMED), lead=LEAD, recent_signals=f"- {line}", today="2026-12-26")
+    assert "not confirmed recent" in found.recent_signals
+    assert "recent=0" in found.recency_notes
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["General Manager, Sales & Marketing", "General Manager Sales and Marketing", "General Manager – Legal and Corporate Services"],
+)
+def test_a_general_manager_keeps_the_rest_of_the_title(title):
+    said = f"Femi Bello, {title}, opened the event [source: https://harbourhomes.example/journal]"
+    found = review_research(report(CLAIMED), lead=LEAD, today="2026-12-26", research_corpus=said).report
+    assert f"Femi Bello, {title} [" in found.split("## Leadership")[1].split("##")[0]
+
+
+def test_a_fuller_general_manager_title_isnt_a_conflict():
+    lead = {**LEAD, "contact_name": "Femi Bello", "contact_title": "General Manager"}
+    text = report("- Femi Bello, General Manager, Sales & Marketing [source: https://harbourhomes.example/journal]")
+    assert review_research(text, lead=lead, today="2026-12-26").conflicts == []
+
+
+SITE_LIVE = "- New website launched [date: 2026-12-12] [source: https://network.example/harbour]"
+
+
+@pytest.mark.parametrize(("age", "tagged"), [("2w", False), ("2 weeks ago", False), ("5mo", True), ("", True)])
+def test_the_companys_own_launch_post_counts(age, tagged):
+    post = f"Harbour Homes, Nigeria {age} Report this post. Our new website is officially LIVE!"
+    found, _ = signals_kept(SITE_LIVE, ("https://network.example/harbour", post))
+    assert "New website launched" in found.recent_signals
+    assert (ARTICLE_DATE in found.recent_signals) is tagged
+
+
+def test_a_neighbouring_posts_age_isnt_used():
+    page = "Harbour Homes 5mo Our new website is officially LIVE! Harbour Homes 2w Happy holidays, Nigeria."
+    found, _ = signals_kept(SITE_LIVE, ("https://network.example/harbour", page))
+    assert ARTICLE_DATE in found.recent_signals
+
+
+@pytest.mark.parametrize(("said", "passed", "settled"), [
+    ("max_iterations_reached", True, "passed"), ("passed", False, "failed"),
+    ("max_iterations_reached", False, "max_iterations_reached"), ("passed", True, "passed"),
+])  # fmt: skip
+def test_the_verdict_agrees_with_the_rules(said, passed, settled):
+    assert settle_verdict(judged().model_copy(update={"verdict": said}), passed).verdict == settled

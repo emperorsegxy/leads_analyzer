@@ -204,6 +204,13 @@ def test_every_step_reports_its_start_agents_and_results(fake_crews, tmp_path):
     assert done["write", 1]["subject_line"] == "Draft 1"
     assert " — all of them — " in done["write", 2]["body"]
     assert [done["check", n]["passed"] for n in (1, 2)] == [False, True]
+    assert [done["check", n]["verdict"] for n in (1, 2)] == ["failed", "passed"]
+    # Every place that gives the word count gives the same one.
+    count = done["write", 2]["word_count"]
+    assert count > 0 and state.email_word_count == count
+    out = tmp_path / "output"
+    assert f'"word_count": {count}' in (out / "email_draft_review.md").read_text(encoding="utf-8")
+    assert f"**Word count:** {count}" in (out / "outreach_email.md").read_text(encoding="utf-8")
 
 
 def test_a_lead_under_the_pass_mark_stops_after_qualify(fake_crews, tmp_path):

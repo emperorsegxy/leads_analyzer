@@ -219,6 +219,13 @@ def use_checkers_verdicts(validation: Any, text: str) -> Any:
     return fixed
 
 
+def settle_verdict(validation: Any, passed: bool) -> Any:
+    """The verdict as the rules decided it, because the model's own can say something else."""
+    if passed == (validation.verdict == "passed"):
+        return validation
+    return validation.model_copy(update={"verdict": "passed" if passed else "failed"})
+
+
 def email_passes(validation: Any) -> bool:
     """
     Pass when every blocking criterion passes and at least two of the three

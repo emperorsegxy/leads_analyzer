@@ -147,6 +147,11 @@ LEAD_FIELDS = (
 PERSON_NAME_RE = re.compile(
     r"\b([A-Z][a-z]+(?:\s+[A-Z]\.)?(?:\s+[A-Z][a-z]+)+)\b"
 )
+_DEPARTMENT = (
+    r"(?:sales|marketing|operations|legal|corporate\s+services|finance|projects?|business\s+development|"
+    r"human\s+resources|hr|commercial|construction|technology|products?|customer\s+(?:experience|service)|"
+    r"facilit(?:y|ies)|investments?|strategy|communications)"
+)
 TITLE_PHRASE_RE = re.compile(
     r"\b("
     r"Group\s+Chief\s+Executive(?:\s+Officer)?|"
@@ -162,6 +167,7 @@ TITLE_PHRASE_RE = re.compile(
     r"Head(?:\s*,\s*|\s+of\s+)[A-Z][\w\s,&/-]{1,50}|"
     r"Team\s+Lead(?:\s*,\s*|\s+of\s+)?[\w\s,&/-]{0,40}|"
     r"General\s+Manager"
+    rf"(?:\s*[,–—-]?\s*(?:(?:of|for)\s+)?{_DEPARTMENT}(?:\s*(?:&|/|,|and)\s*{_DEPARTMENT})*)?"
     r")\b",
     re.IGNORECASE,
 )
@@ -872,7 +878,9 @@ def titles_equivalent(lead_title: str, research_title: str) -> bool:
     research_core = title_core(research_title)
     if not lead_core or not research_core:
         return True
-    return lead_core == research_core
+    # "General Manager" is the same job as "General Manager, Sales". One just says less.
+    short, long = sorted((lead_core, research_core), key=len)
+    return short == long or (short == "general manager" and long.startswith("general manager "))
 
 
 def _top_roles(core: str) -> set[str]:
@@ -2422,7 +2430,9 @@ def launch_subject(line: str) -> set[str]:
     return names or {word for word in _normalize_text(plain).split() if len(word) > 4 and word not in PLAIN_WORDS}
 
 
-def mark_article_dates(text: str, pages: PagesRead | None, company_name: str = "") -> str:
+def mark_article_dates(
+    text: str, pages: PagesRead | None, company_name: str = "", today: date | None = None
+) -> str:
     """
     A blog post about something isn't its launch. When no page says it launched on that date,
     the line says the date is the article's, so nobody writes "launched 18 days ago".
@@ -2441,7 +2451,7 @@ def mark_article_dates(text: str, pages: PagesRead | None, company_name: str = "
             and _looks_like_claim(line)
             and "[article date" not in line
             and not line_is_not_this_company(line)
-            and not pages.show_launch(launch_subject(line) - company, *span)
+            and not pages.show_launch(launch_subject(line) - company, *span, today)
         ):
             line = _append_tag(line, ARTICLE_DATE)
         fixed.append(line)
@@ -2746,8 +2756,8 @@ def review_research(
         recent_signals, labelled, as_of, lead, research_corpus
     )
     annotated_signals = restore_month_heading_dates(annotated_signals, as_of)
-    labelled = mark_article_dates(labelled, pages, company_name)
-    annotated_signals = mark_article_dates(annotated_signals, pages, company_name)
+    labelled = mark_article_dates(labelled, pages, company_name, as_of)
+    annotated_signals = mark_article_dates(annotated_signals, pages, company_name, as_of)
     conflicts: list[FactConflict] = []
     if lead is not None:  # The compile step checks its own report first, before there's a lead to compare.
         conflicts = detect_lead_research_conflicts(lead, labelled, annotated_signals)
