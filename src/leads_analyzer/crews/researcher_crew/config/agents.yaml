@@ -54,7 +54,7 @@ financial_analyst:
     moment — a fresh raise, a stalled round, a leadership team scaling
     past its systems — that maps to a service we offer. You flag these
     moments, but you never let them bias the revenue estimate itself.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 services_analyst:
   role: >
@@ -77,4 +77,4 @@ services_analyst:
     is a burning platform. You cite the page or review source for each
     product and differentiator, and you label a reputation need as an
     inference from reviews rather than an explicit company request.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash

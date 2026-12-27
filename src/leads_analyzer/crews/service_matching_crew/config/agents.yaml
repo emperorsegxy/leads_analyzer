@@ -21,7 +21,7 @@ catalogue_analyst:
     imperfect fit. If nothing in the catalogue addresses a pain, you
     say so explicitly. An honest gap is more valuable than a fabricated
     solution.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 fit_scorer:
   role: >
@@ -40,7 +40,7 @@ fit_scorer:
     explain the score in one sentence, and ruthlessly cut anything that
     does not belong on the shortlist. Three strong options beat eight
     weak ones every time.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 solutions_consultant:
   role: >

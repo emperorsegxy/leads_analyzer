@@ -401,7 +401,7 @@ def test_earlier_steps_must_have_no_gaps(tmp_path, earlier):
         run_lead(LEAD, workspace=tmp_path, earlier=earlier)
 
 
-@pytest.mark.parametrize("model", ["gpt-4o-mini", "deepseek/deepseek-v4-flash"])
+@pytest.mark.parametrize("model", ["gpt-4o-mini", "deepseek/deepseek-flash"])
 def test_agents_keep_trying_while_the_connection_is_away(monkeypatch, model):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")

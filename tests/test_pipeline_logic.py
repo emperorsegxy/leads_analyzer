@@ -449,3 +449,12 @@ def _placeholders(value) -> set[str]:
     elif isinstance(value, str):
         found.update(re.findall(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", value))
     return found
+
+
+def test_no_agent_uses_a_retired_model():
+    from importlib.resources import files
+
+    configs = [crew / "config" / "agents.yaml" for crew in (files("leads_analyzer") / "crews").iterdir()]
+    texts = [config.read_text(encoding="utf-8") for config in configs if config.is_file()]
+    assert any("deepseek/deepseek-flash" in text for text in texts)
+    assert not [text for text in texts if "deepseek-v4-flash" in text]

@@ -17,7 +17,7 @@ pain_severity_analyst:
     ones people complain about but deprioritise for years. You call that
     distinction clearly, and you back every score with a specific
     observation from the buyer's own profile, not generic theory.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 service_opportunity_analyst:
   role: >
@@ -37,7 +37,7 @@ service_opportunity_analyst:
     problem, and create a reference customer. A low score means we would
     be stretching our capabilities, and you say so. You never inflate
     scores to make a deal look more attractive than it is.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 priority_strategist:
   role: >

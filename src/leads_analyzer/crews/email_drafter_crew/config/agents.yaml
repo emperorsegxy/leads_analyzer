@@ -17,7 +17,7 @@ hook_finder:
     You ignore anything that feels obvious, generic, or like it could
     apply to any company in the same industry. If you cannot find something
     specific and true, you say so — a weak hook is worse than no hook.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 email_writer:
   role: >

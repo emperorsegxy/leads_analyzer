@@ -25,7 +25,7 @@ criteria_checker:
     figure cannot ground a factual claim. If a claim in the email
     cannot be pointed to a sourced line in that data, it fails — no
     exceptions, no benefit of the doubt.
-  llm: deepseek/deepseek-v4-flash
+  llm: deepseek/deepseek-flash
 
 validation_judge:
   role: >
