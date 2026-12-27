@@ -83,9 +83,26 @@ def _details(text: str, today: date) -> list[str]:
     return list(dict.fromkeys(item for item in found if item))
 
 
-def _in_source(detail: str, source: str) -> bool:
+ISO_DAY_RE = re.compile(r"\b((?:19|20)\d{2})-(\d{2})-(\d{2})\b")
+
+
+def _days_in(text: str, today: date) -> set[date]:
+    found = set().union(*(days for _, days in written_days(text or "", today)))
+    for year, month, day in ISO_DAY_RE.findall(text or ""):
+        try:
+            found.add(date(int(year), int(month), int(day)))
+        except ValueError:
+            continue
+    return found
+
+
+def _in_source(detail: str, source: str, today: date | None = None) -> bool:
     if not detail or not source:
         return False
+    if today:
+        detail_days = _days_in(detail, today)
+        if detail_days:
+            return bool(detail_days & _days_in(source, today))
     if detail.lower() in source.lower():
         return True
     return normalize_text(detail) in normalize_text(source)
@@ -99,7 +116,7 @@ def ungrounded_event_details(text: str, source: str, today: date, company_name: 
     for detail in _details(text, today):
         if detail.lower() in company:
             continue
-        if not _in_source(detail, source):
+        if not _in_source(detail, source, today):
             missing.append(detail)
     return missing
 

@@ -448,13 +448,23 @@ def looks_like_inference_signal(text: str) -> bool:
     return bool(INFERENCE_TAG_RE.search(text or ""))
 
 
+def _funding_absence_only(text: str) -> bool:
+    """True when the line is only about missing funding, not about something that happened."""
+    if not FUNDING_ABSENCE_RE.search(text or ""):
+        return False
+    remainder = FUNDING_ABSENCE_RE.sub(" ", text or "")
+    if REAL_FUNDING_NEWS_RE.search(text or "") or looks_like_event_line(remainder):
+        return False
+    if re.search(r"[₦$€£]\s*\d|\b\d+\s*(?:staff|employees|people)\b", remainder, re.IGNORECASE):
+        return False
+    return True
+
+
 def says_nothing_was_found(text: str) -> bool:
     plain = re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", text or "")
     if FOUND_NOTHING_RE.match(plain):
         return True
-    if FUNDING_ABSENCE_RE.search(plain) and not REAL_FUNDING_NEWS_RE.search(plain):
-        return True
-    return False
+    return _funding_absence_only(plain)
 
 
 def drop_empty_findings(signals: str) -> str:

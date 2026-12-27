@@ -182,6 +182,9 @@ def test_the_code_fails_a_wrong_date_the_checker_passed(fake_crews, tmp_path, mo
     check = next(e.data for e in events if e.step == "check" and e.state == "finished")
     assert not check["passed"] and check["grounded"]["verdict"] == "fail" and check["grounded"]["score"] == 3
     assert "4 december 2020" in check["rewrite_direction"] and not state.email_passed
+    # What the checker itself said is kept, so its mistakes can be told from the code's.
+    assert check["as_judged"]["grounded"] == {"verdict": "pass", "score": 8, "evidence": "e", "feedback": ""}
+    assert check["as_judged"]["brief"] == check["brief"] and len(check["as_judged"]) == 9
 
     research = next(e.data for e in events if e.step == "research" and e.state == "finished")
     assert research["search_problems"] == ["A search didn’t work."]
@@ -582,6 +585,7 @@ def test_an_email_with_no_dated_reason_is_kept_and_marked(fake_crews, tmp_path):
 
     checked = next(e.data for e in events if e.step == "check" and e.state == "finished")
     assert (checked["urgent"]["verdict"], checked["urgent"]["evidence"]) == ("none", "No dated reason found.")
+    assert checked["as_judged"]["urgent"]["verdict"] == "pass"
     assert checked["passed"] and state.email_passed and state.email_iteration == 1
     assert state.recent_signals == ""  # "No recent signals found." isn't one.
     for task in ("email_review_task", "validation_verdict_task"):

@@ -34,7 +34,13 @@ from leads_analyzer.evidence import (
 )
 from leads_analyzer.figures import figure_issues, page_passages, passages_note
 from leads_analyzer.lead_pain import align, assign_pain_ids, carry_pain_ids, merge_repeated_pains, rank_pains
-from leads_analyzer.own_reading import own_search_summary, parse_recheck_links, read_by_code, recheck_earlier_links
+from leads_analyzer.own_reading import (
+    merge_rechecked_signals,
+    own_search_summary,
+    parse_recheck_links,
+    read_by_code,
+    recheck_earlier_links,
+)
 from leads_analyzer.paths import (
     archive_run_outputs,
     build_run_meta,
@@ -47,6 +53,7 @@ from leads_analyzer.paths import (
 from leads_analyzer.pipeline_logic import (
     MAX_EMAIL_ITERATIONS,
     TIMING_RULES,
+    checks_as_judged,
     clean_body,
     strip_inline_signature,
     clean_subject,
@@ -401,13 +408,16 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             self.state.today,
             pages=pages,
         )
-        kept_lines = [
-            f"- {item.get('claim') or 'Earlier news'} [date: {item['confirmed_date']}] [source: {item['url']}]"
-            for item in recheck.get("kept") or []
-            if item.get("confirmed_date")
-        ]
-        if kept_lines:
-            quality.recent_signals = "\n".join(filter(None, [quality.recent_signals, *kept_lines]))
+        if recheck.get("kept"):
+            quality.recent_signals = merge_rechecked_signals(quality.recent_signals, recheck["kept"])
+            quality = review_research(
+                report=quality.report,
+                recent_signals=quality.recent_signals,
+                lead=lead,
+                today=self.state.today,
+                research_corpus=corpus,
+                pages=pages,
+            )
         search_summary = own_search_summary(pages)
         (output_dir() / "own_search.json").write_text(json.dumps(search_summary, indent=2) + "\n", encoding="utf-8")
         (output_dir() / "recheck_links.json").write_text(json.dumps(recheck, indent=2) + "\n", encoding="utf-8")
@@ -866,6 +876,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             validation = use_checkers_verdicts(
                 validation, task_text(validation_result, "criteria_check_task")
             )
+            as_judged = checks_as_judged(validation)
             validation = settle_timing(validation, False if drop_timing else self._dated_reason())
 
             recency_issues = email_recency_issues(
@@ -951,6 +962,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 **validation.model_dump(),
                 passed=passed,
                 reviewer_warnings=warnings,
+                as_judged=as_judged,
             )
             quality = email_quality_key(validation, passed=passed)
             snapshot = {

@@ -5,6 +5,8 @@ Names are invented. Tests use saved pages and mocks only.
 
 from __future__ import annotations
 
+import inspect
+
 from leads_analyzer.crews.email_tracer_crew.email_tracer_crew import EmailTrace
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import (
     BuyerPainProfile,
@@ -422,3 +424,29 @@ def test_a_quoted_line_with_no_supporting_page_has_no_source():
     trace = EmailTrace(lines=[{"line": 1, "evidence": 1, "pain": 0}])
     [found] = resolve(trace, [line], [], evidence, pages=pages, website=SITE)
     assert found["evidence"] is None
+
+
+def test_as_judged_recheck_review_and_pain_ids_stay_together_after_the_group_2_merge():
+    """Updated PR #50 and Group 3 must both survive in the flow."""
+    from leads_analyzer.flows import leads_flow
+
+    research = inspect.getsource(leads_flow.LeadsAnalyzerFlow.research_lead)
+    first = research.find("quality = review_research(")
+    recheck = research.find("recheck = recheck_earlier_links(")
+    second = research.find("quality = review_research(", first + 1)
+    assert 0 <= first < recheck < second
+    assert "merge_rechecked_signals" in research
+
+    check = inspect.getsource(leads_flow.LeadsAnalyzerFlow.draft_and_validate_email)
+    judged_at = check.find("as_judged = checks_as_judged(validation)")
+    settled_at = check.find("validation = settle_timing(validation, False if drop_timing else self._dated_reason())")
+    emitted_at = check.find("as_judged=as_judged")
+    assert 0 <= judged_at < settled_at < emitted_at
+
+    pains = inspect.getsource(leads_flow.LeadsAnalyzerFlow.analyze_pain_points)
+    rank = inspect.getsource(leads_flow.LeadsAnalyzerFlow.rate_pain_points)
+    match = inspect.getsource(leads_flow.LeadsAnalyzerFlow.match_services)
+    assert "assign_pain_ids(profile)" in pains
+    assert "carry_pain_ids(scores, self.pain_profile)" in rank
+    assert "carry_pain_ids(priority_map, self.pain_profile)" in rank
+    assert "carry_pain_ids(recommendation, self.ranking)" in match

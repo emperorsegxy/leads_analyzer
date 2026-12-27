@@ -111,6 +111,7 @@ class PagesRead:
         """
         self._pages.append((address, text))
         self._opened.append((address, text))
+        self.failed_opens.pop(_address(address), None)
         if posted:
             self._posted[_address(address)] = posted
         if about:

@@ -321,6 +321,14 @@ def use_checkers_verdicts(validation: Any, text: str) -> Any:
     return fixed
 
 
+def checks_as_judged(validation: Any) -> dict[str, dict[str, Any]]:
+    """
+    Every check as the checker left it. The code changes some of them afterwards, and
+    without this nobody could tell the checker's mistakes from the code's.
+    """
+    return {name: _criterion(validation, name).model_dump() for name in ALL_EMAIL_CRITERIA}
+
+
 def fail_grounded(validation: Any, issues: list[str]) -> Any:
     """Fails the Grounded check, whatever score the model gave, for claims the code found to be wrong."""
     if not issues:

@@ -122,37 +122,99 @@ def _claim_key(text: str, today: date, company_name: str = "") -> tuple[tuple[tu
     return tuple(sorted(months)), words
 
 
+def _wrong_details(sentence: str, issues: list[str], today: date) -> list[tuple[str, str]]:
+    """The specific wrong date, figure, place, or claim in one rejected sentence."""
+    found: list[tuple[str, str]] = []
+    joined = " ".join(issues)
+    if sentence.strip() not in joined and not any(sentence.strip() in issue for issue in issues):
+        return found
+    for issue in issues:
+        if sentence.strip() not in issue:
+            continue
+        if "missing from their website" in issue or "says or hints that something is missing" in issue:
+            found.append(("absence", sentence.strip()))
+        elif "No page that was read gives" in issue or "only " in issue and "on the page" in issue:
+            figure = re.search(r"gives '([^']+)'|('([^']+)' in the email)", issue)
+            found.append(("figure", (figure.group(1) or figure.group(3) or "").strip()))
+        elif "ties '" in issue:
+            detail = re.search(r"ties '([^']+)'", issue)
+            if detail:
+                found.append(("detail", detail.group(1)))
+        elif "date the research doesn't" in issue:
+            for written, days in written_days(sentence, today):
+                found.append(("date", written.lower()))
+                for day in days:
+                    found.append(("month", f"{day.year}-{day.month:02d}"))
+            for name, year in MONTH_YEAR_RE.findall(normalize_text(sentence)):
+                found.append(("month", f"{year}-{MONTHS.index(name[:3]) + 1:02d}"))
+    return list(dict.fromkeys(found))
+
+
+def _still_carries(sentence: str, kind: str, detail: str, today: date) -> bool:
+    plain = normalize_text(sentence)
+    if kind == "absence":
+        from leads_analyzer.site_facts import says_missing
+
+        return says_missing(sentence)
+    if kind == "figure":
+        return bool(detail) and detail.lower() in sentence.lower()
+    if kind == "detail":
+        return bool(detail) and normalize_text(detail) in plain
+    if kind == "date":
+        return bool(detail) and detail in plain
+    if kind == "month":
+        year, month = detail.split("-")
+        month_name = MONTHS[int(month) - 1]
+        if re.search(rf"\b{month_name}[a-z]*\b", plain) and (year in plain or not re.search(r"\b(?:19|20)\d{2}\b", plain)):
+            return True
+        return any(day.year == int(year) and day.month == int(month) for _, days in written_days(sentence, today) for day in days)
+    return False
+
+
 class ClaimMemory:
     """Rejected claims stay blocked for the rest of the run, even when a later draft rewords them."""
 
     def __init__(self) -> None:
-        self._rejected: list[tuple[tuple[tuple[int, int], ...], tuple[str, ...], str]] = []
+        self._rejected: list[tuple[str, str, str]] = []
 
     def remember(self, email: str, issues: list[str], today: date, company_name: str = "") -> None:
         if not issues:
             return
         sentences = [item for item in re.split(r"(?<=[.?!])\s+|\n+", email or "") if item.strip()]
         for sentence in sentences or [email]:
-            key = _claim_key(sentence, today, company_name)
-            item = (*key, sentence.strip())
-            if item not in self._rejected:
-                self._rejected.append(item)
+            for kind, detail in _wrong_details(sentence, issues, today):
+                item = (kind, detail, sentence.strip())
+                if detail and item not in self._rejected:
+                    self._rejected.append(item)
         self._rejected.sort()
 
-    def reworded_issues(self, email: str, today: date, company_name: str = "") -> list[str]:
+    def reworded_issues(
+        self,
+        email: str,
+        today: date,
+        company_name: str = "",
+        recent_signals: str = "",
+        report: str = "",
+    ) -> list[str]:
         issues = []
         sentences = [item for item in re.split(r"(?<=[.?!])\s+|\n+", email or "") if item.strip()]
         for sentence in sentences:
-            months, words = _claim_key(sentence, today, company_name)
-            for old_months, old_words, original in self._rejected:
-                shared_words = set(words) & set(old_words)
-                shared_months = set(months) & set(old_months)
-                if shared_words and (shared_months or len(shared_words) >= 2 or "open" in _words(sentence)):
-                    issues.append(
-                        f"The email repeats a claim that was already rejected: '{sentence.strip()}'. "
-                        f"The earlier draft said '{original}'. Use a fact the research gives, or leave it out."
-                    )
-                    break
+            for kind, detail, original in self._rejected:
+                if not _still_carries(sentence, kind, detail, today):
+                    continue
+                # A date that now matches the research is not the wrong detail.
+                dated = bool(
+                    set().union(*(found for _, found in written_days(sentence, today))) or _months(sentence)
+                )
+                if kind in {"date", "month"} and dated and recent_signals and not email_date_issues(
+                    sentence, recent_signals, report, today, company_name
+                ):
+                    continue
+                issues.append(
+                    f"The email repeats a claim that was already rejected: '{sentence.strip()}'. "
+                    f"The earlier draft said '{original}'. Use a fact the research gives, or leave it out."
+                )
+                break
         return list(dict.fromkeys(issues))
 
     def check(
@@ -166,7 +228,7 @@ class ClaimMemory:
     ) -> list[str]:
         issues = email_date_issues(email, recent_signals, report, today, company_name)
         issues += extra or []
-        issues += self.reworded_issues(email, today, company_name)
+        issues += self.reworded_issues(email, today, company_name, recent_signals, report)
         issues = list(dict.fromkeys(issues))
         self.remember(email, issues, today, company_name)
         return issues

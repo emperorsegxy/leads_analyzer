@@ -8,9 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from leads_analyzer.company_identity import (
-    COUNTRY_ENDINGS,
     LEGAL_SUFFIXES,
-    PLACE_OR_COMMON,
     company_name_tokens,
     lead_identity,
     website_host,
@@ -29,20 +27,14 @@ SOCIAL_PATH_RE = re.compile(
 JOB_RE = re.compile(r"\b(?:jobs?|vacanc\w+|careers?|hiring|recruit\w*|apply)\b", re.IGNORECASE)
 DIRECTORY_RE = re.compile(r"\b(?:director(?:y|ies)|listing|listed|profile)\b", re.IGNORECASE)
 PROFILE_HOST_RE = re.compile(r"(?:^|\.)(?:similarweb|tracxn)\.", re.IGNORECASE)
-SKIP_ACCOUNTS = {"p", "posts", "status", "reel", "reels", "watch", "share", "company", "in", "jobs", "job"}
-NAME_JOIN_RE = re.compile(r"[^a-z0-9]+")
-# Words that often follow a company name in a sentence. They are not a longer company name.
-AFTER_NAME = {
-    "a", "an", "the", "and", "of", "in", "on", "at", "to", "for", "from", "with", "by", "as",
-    "is", "are", "was", "were", "has", "have", "had", "will", "can", "may",
-    "wins", "won", "cuts", "cut", "buys", "bought", "opens", "opened", "holds", "held",
-    "sells", "sold", "makes", "made", "posted", "posts", "hiring", "hires", "hired",
-    "launches", "launched", "lists", "listed", "received", "said", "says",
-    "grand", "new", "our", "their", "its", "this", "that",
-    "builds", "build", "makes", "make", "runs", "run", "offers", "offer",
-    "provides", "develops", "operates", "serves", "based", "located",
-    "founded", "started", "began", "helps", "works", "work",
+PATH_SEGMENTS = {
+    "p", "posts", "post", "status", "reel", "reels", "watch", "share",
+    "company", "in", "jobs", "job", "video", "videos", "photo", "photos",
 }
+NAME_JOIN_RE = re.compile(r"[^a-z0-9]+")
+WORD_RE = re.compile(r"[A-Za-z][\w'’-]+")
+# Suffixes that close a registered name. "company" and "group" are ordinary words here.
+CLOSING_SUFFIXES = {"ltd", "limited", "inc", "plc", "llc", "corp", "corporation"}
 
 
 def owned_tag(rule: str, page: str) -> str:
@@ -60,40 +52,55 @@ def _core_tokens(company_name: str) -> list[str]:
     return tokens
 
 
-JOB_AFTER = {
-    "sales", "officer", "manager", "executive", "associate", "supervisor", "assistant",
-    "director", "engineer", "developer", "analyst", "coordinator", "specialist",
-    "lead", "conversion", "hybrid", "jobs", "job", "careers", "hiring", "vacancy",
-    "site", "store", "team", "office",
-}
-
-
-def names_company(text: str, company_name: str) -> bool:
+def names_company(text: str, company_name: str, address: str = "") -> bool:
     """True when the text uses the company's name, including Co/Company, not just shared words."""
     core = _core_tokens(company_name)
-    if not core:
+    if not core or not text:
         return False
-    haystack = f" {_plain(text)} "
-    phrase = " ".join(core)
-    start = 0
-    followers = (
-        AFTER_NAME | PLACE_OR_COMMON | JOB_AFTER | set(COUNTRY_ENDINGS.values())
-        | {"nigeria", "kenya", "ghana", "lagos", "lekki"}
-    )
-    while True:
-        at = haystack.find(f" {phrase} ", start)
-        if at < 0:
-            return False
-        rest = haystack[at + len(phrase) + 2 :].split()
-        after = rest[0] if rest else ""
-        if after in LEGAL_SUFFIXES:
-            return True
-        # "Harbour Gift Baskets" is a different company. A job title or place after the name is not.
-        # "Harbour Gift Baskets" is a different company, even in lower case.
-        if after and after not in followers and after.isalpha() and len(after) > 2:
-            start = at + 1
+    # A path such as /harbour-gifts-baskets is checked as an address, not as the page's words.
+    prose = re.sub(r"https?://[^\s\]\)>\"']+", " ", text)
+    pattern = re.compile(r"\b" + r"\W+".join(map(re.escape, core)) + r"\b", re.IGNORECASE)
+    for match in pattern.finditer(prose):
+        rest = prose[match.end() :]
+        # A legal suffix still belongs to the same company: "Harbour Gift Co".
+        while True:
+            suffix = re.match(r"^[\W_]*([A-Za-z][\w'’-]+)", rest)
+            if not suffix or suffix.group(1).lower() not in LEGAL_SUFFIXES:
+                break
+            rest = rest[suffix.end() :]
+        words = WORD_RE.findall(rest)
+        if _different_company_evidence(core, words, text, address):
             continue
         return True
+    return False
+
+
+def _different_company_evidence(core: list[str], words: list[str], text: str, address: str = "") -> bool:
+    """Leave a story out only with real evidence of a longer, different company name."""
+    if not words or words[0].lower() in LEGAL_SUFFIXES or words[0].lower() in CLOSING_SUFFIXES:
+        return False
+    extra = words[0].lower()
+    longer = [*core, extra]
+    # A closing suffix that directly ends the longer name: "Harbour Gifts Baskets Ltd".
+    if len(words) > 1 and words[1].lower() in CLOSING_SUFFIXES:
+        return True
+    # The same longer name used again on the page as a name, not a company plus a place.
+    prose = re.sub(r"https?://[^\s\]\)>\"']+", " ", text or "")
+    phrase = r"\b" + r"\s+".join(map(re.escape, longer)) + r"\b"
+    if len(re.findall(phrase, prose, re.IGNORECASE)) >= 2:
+        return True
+    slug = "".join(longer)
+    found = [address, *re.findall(r"https?://[^\s\]\)>\"']+", text or "", re.IGNORECASE)]
+    identities = [re.sub(r"[^a-z0-9]", "", handle.lower()) for handle in HANDLE_RE.findall(text or "")]
+    for item in found:
+        if not item:
+            continue
+        host = website_host(item)
+        identities.append(re.sub(r"[^a-z0-9]", "", host.split(".")[0] if host else ""))
+        path = urlsplit(item if "://" in item else f"https://{item}").path
+        identities.extend(re.sub(r"[^a-z0-9]", "", part.lower()) for part in path.split("/") if part)
+    # The address or account belongs to the longer name, not just a job path that also names a city.
+    return bool(slug) and any(item == slug or item.startswith(slug) for item in identities if item)
 
 
 def _handles_in(text: str) -> set[str]:
@@ -102,7 +109,7 @@ def _handles_in(text: str) -> set[str]:
         account = posting_account(match.group(0))
         if account:
             found.add(account)
-    return {item for item in found if item and item not in SKIP_ACCOUNTS}
+    return {item for item in found if item and item not in PATH_SEGMENTS}
 
 
 def posting_account(address: str) -> str:
@@ -118,13 +125,20 @@ def posting_account(address: str) -> str:
     social = bool(SOCIAL_HOST_RE.search(host) or SOCIAL_PATH_RE.search(path))
     if not social:
         return ""
+    bits = [item for item in path.split("/") if item]
+    if not bits:
+        return ""
+    # linkedin.com/company/<name>
+    if "linkedin." in host and bits[0].lower() == "company" and len(bits) > 1:
+        return bits[1].lstrip("@").lower()
     if match := SOCIAL_PATH_RE.search(path):
         account = match.group(1).lstrip("@").lower()
-        return "" if account in SKIP_ACCOUNTS else account
-    bits = [item for item in path.split("/") if item]
-    if bits and bits[0].lower() not in SKIP_ACCOUNTS and not bits[0].startswith("p"):
-        return bits[0].lstrip("@").lower()
-    return ""
+        return "" if account in PATH_SEGMENTS else account
+    account = bits[0].lstrip("@").lower()
+    # Skip only a real path segment such as /p/, not an account whose name starts with p.
+    if account in PATH_SEGMENTS:
+        return ""
+    return account
 
 
 def known_handles(lead: Any, pages: Any = None) -> set[str]:
@@ -149,12 +163,7 @@ def known_handles(lead: Any, pages: Any = None) -> set[str]:
 def _source_text(pages: Any, addresses: Iterable[str]) -> tuple[str, str]:
     cited = [item for item in addresses if item]
     page = cited[0] if cited else ""
-    texts = []
-    if pages:
-        texts = pages.text_at(cited)
-        if not texts:
-            hosts = {website_host(item) for item in cited}
-            texts = [text for address, text in pages if website_host(address) in hosts]
+    texts = pages.text_at(cited) if pages else []
     return page, " ".join([*cited, *texts])
 
 
@@ -186,28 +195,28 @@ def source_belongs(
             return True, "known handle", address
         if account and account not in handles:
             tagged = any(handle in _plain(source).split() or f"@{handle}" in source.lower() for handle in handles)
-            if names_company(source, identity.get("company_name", "")) or tagged:
+            if names_company(source, identity.get("company_name", ""), address) or tagged:
                 return True, "post names the lead", address
             return False, "", address
 
-    if advert_company and names_company(advert_company, identity.get("company_name", "")):
+    if advert_company and names_company(advert_company, identity.get("company_name", ""), page):
         return True, "hiring company named", page
     if any(JOB_RE.search(f"{address} {source}") for address in cited) and (
-        names_company(source, identity.get("company_name", "")) or (home and home in source.lower())
+        names_company(source, identity.get("company_name", ""), page) or (home and home in source.lower())
     ):
         return True, "hiring company named", page
 
     if any(PROFILE_HOST_RE.search(website_host(address)) for address in cited) and (
-        (home and home in source.lower()) or names_company(source, identity.get("company_name", ""))
+        (home and home in source.lower()) or names_company(source, identity.get("company_name", ""), page)
     ):
         return True, "profile page for the lead", page
 
     if any(DIRECTORY_RE.search(f"{address} {source}") or "directory." in website_host(address) for address in cited) and (
-        names_company(source, identity.get("company_name", "")) or (home and home in source.lower())
+        names_company(source, identity.get("company_name", ""), page) or (home and home in source.lower())
     ):
         return True, "directory listing", page
 
-    if names_company(source, identity.get("company_name", "")):
+    if names_company(source, identity.get("company_name", ""), page):
         return True, "company name", page
     if home and home in source.lower():
         return True, "own domain", page

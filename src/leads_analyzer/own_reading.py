@@ -20,7 +20,14 @@ from leads_analyzer.company_identity import company_name_tokens, lead_identity, 
 from leads_analyzer.page_tool import GuardedScrapeTool
 from leads_analyzer.pages_read import PagesRead, pages
 from leads_analyzer.search_tool import GuardedSerperTool
-from leads_analyzer.signal_recency import classify_period, parse_as_of_period, utc_today
+from leads_analyzer.pages_read import written_days
+from leads_analyzer.signal_recency import (
+    classify_period,
+    distinctive_tokens,
+    normalize_text,
+    parse_as_of_period,
+    utc_today,
+)
 from leads_analyzer.source_ownership import source_belongs
 
 logger = logging.getLogger(__name__)
@@ -280,14 +287,26 @@ def recheck_earlier_links(
         text = str(read(url) or "")
         broke, reason = page_open_failed(text)
         failed = pages.open_failed(url)
-        if broke or failed:
-            status = "404" in f"{text} {failed} {reason}"
+        if broke:
+            status = "404" in f"{text} {reason}"
             gone.append(
                 {
                     "url": url,
                     "claim": item.get("claim", ""),
                     "reason": "not found" if status else "page wouldn't open",
-                    "detail": reason or failed or text,
+                    "detail": reason or text,
+                }
+            )
+            continue
+        if pages.open_failed(url) and not pages.opened(url):
+            failed = pages.open_failed(url)
+            status = "404" in failed
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "not found" if status else "page wouldn't open",
+                    "detail": failed,
                 }
             )
             continue
@@ -307,21 +326,24 @@ def recheck_earlier_links(
                 }
             )
             continue
-        span = parse_as_of_period(text)
-        if not span:
-            recovered = pages.recovered_day([url], as_of)
-            month = None if recovered else pages.recovered_month([url], as_of)
-            if recovered:
-                span = (recovered, recovered)
-            elif month:
-                span = (month, month.replace(day=28))
+        if item.get("claim") and not page_supports_claim(item["claim"], text):
+            gone.append(
+                {
+                    "url": url,
+                    "claim": item.get("claim", ""),
+                    "reason": "not supported",
+                    "detail": "The page that loaded does not support this claim.",
+                }
+            )
+            continue
+        span = story_span(text, item.get("claim", ""), as_of)
         if not span:
             gone.append(
                 {
                     "url": url,
                     "claim": item.get("claim", ""),
-                    "reason": "expired",
-                    "detail": "The page no longer shows a date, so the earlier news cannot be kept.",
+                    "reason": "date unclear",
+                    "detail": "The story's own date could not be told from the page.",
                 }
             )
             continue
@@ -348,4 +370,103 @@ def recheck_earlier_links(
     result = {"kept": kept, "gone": gone}
     logger.info("Rechecked earlier links: %s", result)
     return result
+
+
+def page_supports_claim(claim: str, page: str) -> bool:
+    """Whether the opened page actually supports the saved claim."""
+    wanted = distinctive_tokens(claim)
+    figures = set(re.findall(r"[₦$€£]\s*\d[\d,.]*\s*(?:m|bn|million|billion)?", claim or "", re.IGNORECASE))
+    haystack = normalize_text(page)
+    if figures and not any(normalize_text(figure) in haystack or figure.lower() in (page or "").lower() for figure in figures):
+        return False
+    if not wanted and not figures:
+        return bool((claim or "").strip()) and normalize_text(claim) in haystack
+    hits = {token for token in wanted if token in haystack.split() or token in haystack}
+    if figures and not wanted:
+        return True
+    # Every distinctive word in the claim has to be on the page, including the action.
+    return bool(wanted) and hits == wanted
+
+
+def story_span(text: str, claim: str, today: date) -> tuple[date, date] | None:
+    """The date of the story itself, not a header, footer, or the day the page was viewed."""
+    body = _without_chrome(text, today)
+    passage = _claim_passage(body, claim) or body
+    days = {day for _, found in written_days(passage, today) for day in found if day != today}
+    if len(days) == 1:
+        day = next(iter(days))
+        return day, day
+    if len(days) > 1:
+        return None
+    span = parse_as_of_period(passage)
+    if span and span[0] != today:
+        return span
+    return None
+
+
+def merge_rechecked_signals(existing: str, kept: list[dict[str, str]]) -> str:
+    """Add kept recheck lines, skipping any URL or claim already present."""
+    lines = [line for line in (existing or "").splitlines() if line.strip()]
+    seen = " ".join(lines).lower()
+    for item in kept or []:
+        url = str(item.get("url") or "")
+        claim = str(item.get("claim") or "Earlier news")
+        date_ = str(item.get("confirmed_date") or "")
+        if not url or not date_:
+            continue
+        if url.lower() in seen or claim.lower() in seen:
+            continue
+        line = f"- {claim} [date: {date_}] [source: {url}]"
+        lines.append(line)
+        seen += " " + line.lower()
+    return "\n".join(lines)
+
+
+def _without_chrome(text: str, today: date) -> str:
+    cleaned = text or ""
+    cleaned = re.sub(
+        rf"\b(?:today is|as of)\s+\d{{1,2}}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+(?:19|20)\d{{2}}\b\.?",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    lines = []
+    for line in cleaned.splitlines() or [cleaned]:
+        plain = line.strip()
+        if re.fullmatch(rf"{today.day}\s+{today:%B}\s+{today.year}\.?", plain, re.IGNORECASE):
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _claim_passage(text: str, claim: str) -> str:
+    tokens = distinctive_tokens(claim)
+    if not tokens:
+        return text
+    sentences = [item.strip() for item in re.split(r"(?<=[.?!])\s+|\n+| / ", text or "") if item.strip()]
+    hits = [sentence for sentence in sentences if tokens & set(normalize_text(sentence).split())]
+    if not hits:
+        return ""
+    found = []
+    for index, sentence in enumerate(sentences):
+        if sentence not in hits or _related_line(sentence):
+            continue
+        found.append(sentence)
+        nxt = sentences[index + 1] if index + 1 < len(sentences) else ""
+        # A date or published line can date this story. A related story cannot.
+        if nxt and not _related_line(nxt) and (
+            re.search(r"\b(?:published|posted|dated)\b", nxt, re.IGNORECASE) or _date_only(nxt)
+        ):
+            found.append(nxt)
+    return " ".join(dict.fromkeys(found))
+
+
+def _related_line(sentence: str) -> bool:
+    return bool(re.match(r"^\W*(?:related|other stories|more from|see also)\b", sentence or "", re.IGNORECASE))
+
+
+def _date_only(sentence: str) -> bool:
+    plain = re.sub(r"[^\w\s]", " ", sentence or "")
+    plain = re.sub(r"\s+", " ", plain).strip()
+    return bool(plain) and bool(parse_as_of_period(sentence)) and len(plain.split()) <= 4
 
