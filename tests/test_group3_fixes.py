@@ -426,6 +426,122 @@ def test_a_quoted_line_with_no_supporting_page_has_no_source():
     assert found["evidence"] is None
 
 
+def test_apostrophes_are_not_read_as_website_quotes():
+    from leads_analyzer.email_trace import quotes_in
+
+    line = "You've said orders are packed by hand, and that's hard to scale."
+    assert quotes_in(line) == []
+    report = f"- Orders are packed by hand [source: {ABOUT}]\n- Full Legal Name: Harbour Homes Limited [source: {ABOUT}]\n"
+    evidence = collect_evidence("", report)
+    trace = EmailTrace(lines=[{"line": 1, "evidence": 1, "pain": 0}])
+    [found] = resolve(trace, [line], [], evidence, pages=_pages(), website=SITE)
+    assert found["evidence"] is not None
+    assert found["evidence"]["text"] == "Orders are packed by hand"
+
+
+def test_a_real_website_quote_is_still_found_beside_apostrophes():
+    from leads_analyzer.email_trace import quotes_in
+
+    line = f"You've said “{QUOTE}” on the kitchens page."
+    assert quotes_in(line) == [QUOTE]
+
+
+def test_a_later_step_keeps_saved_evidence_that_contains_the_quote():
+    report = f"- Orders are packed by hand [source: {ABOUT}]\n"
+    evidence = collect_evidence("", report)
+    line = 'Your site says "orders are packed by hand".'
+    trace = EmailTrace(lines=[{"line": 1, "evidence": 1, "pain": 0}])
+    [found] = resolve(trace, [line], [], evidence, pages=_pages(), website=SITE)
+    assert found["evidence"] is not None
+    assert found["evidence"]["text"] == "Orders are packed by hand"
+    assert found["evidence"]["source"] == ABOUT
+
+
+def test_a_quote_missing_from_pages_and_saved_evidence_still_has_no_source():
+    report = f"- Full Legal Name: Harbour Homes Limited [source: {ABOUT}]\n"
+    evidence = collect_evidence("", report)
+    line = 'Your site says "same-week delivery across Lagos".'
+    trace = EmailTrace(lines=[{"line": 1, "evidence": 1, "pain": 0}])
+    [found] = resolve(trace, [line], [], evidence, pages=_pages(), website=SITE)
+    assert found["evidence"] is None
+
+
+def test_new_pains_ignore_ids_the_model_filled_in():
+    profile = _profile("Showroom visits stall after the first call.", "Quotes sit unanswered for days.")
+    profile.operational_pain_points[0].id = "pain_1"
+    profile.operational_pain_points[1].id = "pain_1"
+    assign_pain_ids(profile)
+    assert [pain.id for pain in profile.operational_pain_points] == ["pain_1", "pain_2"]
+
+
+def test_saved_pains_keep_unique_ids_and_replace_duplicates():
+    saved = _profile("Showroom visits stall after the first call.", "Quotes sit unanswered for days.")
+    saved.operational_pain_points[0].id = "pain_2"
+    saved.operational_pain_points[1].id = "pain_1"
+    assign_pain_ids(saved, keep_existing=True)
+    assert [pain.id for pain in saved.operational_pain_points] == ["pain_2", "pain_1"]
+
+    broken = _profile("Showroom visits stall after the first call.", "Quotes sit unanswered for days.")
+    broken.operational_pain_points[0].id = "pain_1"
+    broken.operational_pain_points[1].id = "pain_1"
+    assign_pain_ids(broken, keep_existing=True)
+    assert [pain.id for pain in broken.operational_pain_points] == ["pain_1", "pain_2"]
+
+
+def test_a_ranking_does_not_keep_the_same_id_on_two_different_pains():
+    profile = _profile(
+        "Showroom visits stall after the first call and nobody owns the next step.",
+        "Quotes sit unanswered for days.",
+    )
+    assign_pain_ids(profile)
+    ranking = rank_pains(
+        PainScores(
+            pains=[
+                {
+                    "id": "pain_1",
+                    "pain": "Showroom visits stall.",
+                    "category": "operational",
+                    "severity": 8,
+                    "urgency": 8,
+                    "cost_of_inaction": 8,
+                    "service_fit": 8,
+                    "addressability": 7,
+                    "competitive_advantage": 7,
+                    "matching_services": ["Revenue Engine™"],
+                    "opening_case": "The first call goes cold.",
+                    "worth_opening_with": True,
+                    "defer_reason": "",
+                    "conversation_note": "",
+                },
+                {
+                    "id": "pain_1",
+                    "pain": "Quotes sit unanswered.",
+                    "category": "operational",
+                    "severity": 7,
+                    "urgency": 7,
+                    "cost_of_inaction": 7,
+                    "service_fit": 7,
+                    "addressability": 7,
+                    "competitive_advantage": 6,
+                    "matching_services": ["Revenue Engine™"],
+                    "opening_case": "Quotes wait.",
+                    "worth_opening_with": True,
+                    "defer_reason": "",
+                    "conversation_note": "",
+                },
+            ],
+            strategic_note="Handoffs.",
+        ),
+        "",
+    )
+    carry_pain_ids(ranking, profile)
+    ids = [item.id for item in ranking.ranked_pain_points]
+    assert sorted(ids) == ["pain_1", "pain_2"]
+    by_wording = {item.pain: item.id for item in ranking.ranked_pain_points}
+    assert by_wording["Showroom visits stall."] == "pain_1"
+    assert by_wording["Quotes sit unanswered."] == "pain_2"
+
+
 def test_as_judged_recheck_review_and_pain_ids_stay_together_after_the_group_2_merge():
     """Updated PR #50 and Group 3 must both survive in the flow."""
     from leads_analyzer.flows import leads_flow

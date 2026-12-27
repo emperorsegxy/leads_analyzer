@@ -138,24 +138,20 @@ def _pain_list(profile: Any) -> list[Any]:
     ]
 
 
-def assign_pain_ids(profile: BuyerPainProfile) -> None:
+def assign_pain_ids(profile: BuyerPainProfile, *, keep_existing: bool = False) -> None:
     """
     Give each pain a stable id: pain_1, pain_2, … in operational-then-strategic order.
-    An id already on the pain is kept, so a rerun of later steps does not rename it.
+    A new Pains result always gets ids from code. A saved run keeps its ids only when
+    every id is present and unique.
     """
-    used = {str(getattr(pain, "id", "") or "") for pain in _pain_list(profile)}
-    used.discard("")
-    next_id = 1
-    for pain in _pain_list(profile):
-        current = str(getattr(pain, "id", "") or "").strip()
-        if current:
-            pain.id = current
-            continue
-        while f"pain_{next_id}" in used:
-            next_id += 1
-        pain.id = f"pain_{next_id}"
-        used.add(pain.id)
-        next_id += 1
+    pains = _pain_list(profile)
+    current = [str(getattr(pain, "id", "") or "").strip() for pain in pains]
+    if keep_existing and current and all(current) and len(current) == len(set(current)):
+        for pain, ident in zip(pains, current, strict=True):
+            pain.id = ident
+        return
+    for index, pain in enumerate(pains, 1):
+        pain.id = f"pain_{index}"
 
 
 def _known_pains(source: Any) -> list[tuple[str, str]]:
@@ -180,11 +176,11 @@ def _known_pains(source: Any) -> list[tuple[str, str]]:
 
 
 def _id_for(text: str, known: Sequence[tuple[str, str]], used: set[str], given: str = "") -> str:
-    if given and any(given == item[0] for item in known):
+    if given and given not in used and any(given == item[0] for item in known):
         return given
     if match := PAIN_ID_RE.search(text or ""):
         found = f"pain_{match.group(1)}"
-        if any(found == item[0] for item in known):
+        if found not in used and any(found == item[0] for item in known):
             return found
     words = _words(text)
     unused = [(pain_id, wording) for pain_id, wording in known if pain_id and pain_id not in used]

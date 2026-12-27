@@ -14,12 +14,12 @@ from typing import Any
 from leads_analyzer.company_identity import website_host
 from leads_analyzer.email_lines import plain, split_email
 from leads_analyzer.pages_read import PagesRead
+from leads_analyzer.rewrite_loop import quoted_passages
 
 TAG = re.compile(r"\s*\[([a-z][a-z ]*)(?::\s*([^\]]*))?\](?!\()", re.IGNORECASE)
 # These sections repeat or question earlier lines.
 REPORT_END = re.compile(r"^#+\s*(lead vs research conflicts|research quality checks)", re.IGNORECASE | re.MULTILINE)
 NOT_EVIDENCE = {"unverified", "inference", "not this company", "may be about another company"}
-QUOTE_RE = re.compile(r"[“\"']([^”\"']{8,})[”\"']")
 
 
 @dataclass(frozen=True)
@@ -34,8 +34,8 @@ def _norm(text: str) -> str:
 
 
 def quotes_in(text: str) -> list[str]:
-    """Quoted passages long enough to look up on a page."""
-    return [item.strip() for item in QUOTE_RE.findall(text or "") if len(item.split()) >= 3]
+    """Quoted passages long enough to look up on a page. Same quote rules as the rewrite loop."""
+    return [item.strip() for item in quoted_passages(text) if len(item.split()) >= 3]
 
 
 def find_quote(quote: str, pages: PagesRead | Any, website: str = "") -> Evidence | None:
@@ -109,10 +109,10 @@ def resolve(
             page_hit = next((hit for quote in quoted if (hit := find_quote(quote, pages, website))), None)
             if page_hit:
                 source = page_hit
-            elif pages is not None:
-                # A quote no read page contains is not backed by an unrelated report line.
-                source = None
-            elif source and not any(_norm(quote) in _norm(source.text) for quote in quoted):
+            elif source and any(_norm(quote) in _norm(source.text) for quote in quoted):
+                # A later step may have no pages. Keep saved evidence that still holds the quote.
+                pass
+            else:
                 source = None
         found.append(
             {

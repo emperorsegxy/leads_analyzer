@@ -55,13 +55,18 @@ def email_sentences(email: str) -> list[str]:
     return [item.strip() for item in SENTENCE_RE.split(email or "") if item.strip()]
 
 
-def _quotes(text: str) -> list[str]:
+def quoted_passages(text: str) -> list[str]:
+    """Quoted wording. Apostrophes in you've / that's are not quote marks."""
     found = []
     for first, second in QUOTE_RE.findall(text or ""):
         quote = first or second
         if quote:
             found.append(quote)
     return found
+
+
+def _quotes(text: str) -> list[str]:
+    return quoted_passages(text)
 
 
 def _plain(text: str) -> str:

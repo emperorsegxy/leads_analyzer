@@ -520,7 +520,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if earlier:
             print("      Using the results from an earlier run.")
             profile = BuyerPainProfile.model_validate(earlier)
-            assign_pain_ids(profile)
+            assign_pain_ids(profile, keep_existing=True)
         else:
             inputs = research_inputs(self.state)
             inputs["research_report"] = report_for_downstream(self.state.research_report)
