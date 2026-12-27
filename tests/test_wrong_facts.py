@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 from leads_analyzer.email_dates import ClaimMemory, email_date_issues
 from leads_analyzer.event_details import event_detail_issues, strip_event_details
+from leads_analyzer.figures import figure_issues
+from leads_analyzer.site_facts import absence_issues
 from leads_analyzer.evidence import report_for_downstream
 from leads_analyzer.pages_read import Outline, PagesRead
 from leads_analyzer.pipeline_logic import ALL_EMAIL_CRITERIA, checks_as_judged
@@ -78,7 +80,11 @@ def test_a_competitors_post_in_the_same_area_is_left_out_before_qualify():
     )
     found = _review(
         signal,
-        (COMPETITOR_POST, "@otherhamper 2w Grand opening this weekend in Harbour. Harbour gift hampers now available."),
+        (
+            COMPETITOR_POST,
+            "@otherhamper 2w Grand opening this weekend in Harbour. Harbour gift hampers now available. "
+            "Harbour gift hampers said the stall stays open until Sunday.",
+        ),
         site_links=(("Instagram", "https://social.example/harbourgifts"),),
     )
     later = report_for_downstream(found.report)
@@ -129,7 +135,11 @@ def test_ordinary_name_variation_counts_and_shared_place_words_do_not():
     )
     left = _review(
         rival,
-        (COMPETITOR_POST, "@otherhamper Harbour Gift Baskets grand opening in Harbour this weekend."),
+        (
+            COMPETITOR_POST,
+            "@otherhamper Harbour Gift Baskets grand opening in Harbour this weekend. "
+            "Harbour Gift Baskets said the doors open on Saturday.",
+        ),
     )
     assert "Baskets" not in (left.recent_signals or "")
     assert "Baskets" not in report_for_downstream(left.report)
@@ -281,10 +291,10 @@ GIFTS = {
 }
 
 
-def _gifts_review(headline, url="https://news.example/story"):
+def _gifts_review(headline, url="https://news.example/story", page=None):
     pages = PagesRead()
     pages.add("https://harbourgifts.example", "Harbour Gifts sells gift boxes. " * 8)
-    pages.add(url, headline)
+    pages.add(url, page or headline)
     signal = f"- {headline} [date: 2026-12-10] [source: {url}]"
     report = (
         "# Harbour Gifts\n## Company Overview\n"
@@ -311,14 +321,16 @@ def test_news_headlines_that_name_the_lead_are_kept():
 
 
 def test_a_longer_company_name_is_still_left_out():
-    for headline in (
-        "Harbour Gift Baskets raises $2m seed round",
-        "Harbour Gifts Baskets Ltd raises $2m seed round",
-        "harbour gifts baskets ltd expands to Abuja",
-    ):
-        found = _gifts_review(headline, f"https://news.example/{abs(hash(headline))}")
+    pages = {
+        "Harbour Gift Baskets raises $2m seed round": (
+            "Harbour Gift Baskets raises $2m seed round. Harbour Gift Baskets said the round closed on Monday."
+        ),
+        "Harbour Gifts Baskets Ltd raises $2m seed round": "Harbour Gifts Baskets Ltd raises $2m seed round.",
+        "harbour gifts baskets ltd expands to Abuja": "harbour gifts baskets ltd expands to Abuja.",
+    }
+    for headline, page in pages.items():
+        found = _gifts_review(headline, f"https://news.example/{abs(hash(headline))}", page=page)
         assert headline not in (found.recent_signals or "")
-        assert not names_company(headline, "Harbour Gifts")
         assert UNCONFIRMED_COMPANY in _left_out(found)
 
 
@@ -411,6 +423,140 @@ def test_event_dates_match_across_written_forms():
         signal, report, pages, date(2026, 12, 27), "Harbour Homes",
     )
     assert wrong
+
+
+def test_title_case_news_that_names_the_lead_is_kept():
+    headlines = [
+        "Harbour Gifts Expands to Abuja",
+        "Harbour Gifts Opens in Abuja",
+        "Harbour Gifts Partners with Quayline",
+        "Harbour Gifts Raises $2m seed round",
+        "Harbour Gifts CEO joins trade panel",
+        "Harbour Gifts acquires Rosewood Ltd",
+        "Harbour Gifts is a company growing fast",
+        "Northwind Clinics Expands to Mombasa",
+        "Northwind Clinics acquires Cedar Ltd",
+    ]
+    for headline in headlines[:7]:
+        found = _gifts_review(headline, f"https://news.example/{abs(hash(headline))}")
+        assert headline in found.recent_signals, headline
+        assert UNCONFIRMED_COMPANY not in found.recent_signals
+    clinic = {
+        "company_name": "Northwind Clinics",
+        "company_website": "https://northwindclinics.example",
+    }
+    for headline in headlines[7:]:
+        url = f"https://news.example/{abs(hash(headline))}"
+        pages = PagesRead()
+        pages.add("https://northwindclinics.example", "Northwind Clinics runs outpatient sites. " * 8)
+        pages.add(url, headline)
+        signal = f"- {headline} [date: 2026-12-10] [source: {url}]"
+        report = (
+            "# Northwind Clinics\n## Company Overview\n"
+            "- Northwind Clinics runs outpatient sites. [source: https://northwindclinics.example]\n"
+            f"## Service-Relevant Signals\n{signal}\n"
+        )
+        found = review_research(report, lead=clinic, recent_signals=signal, today=TODAY, pages=pages)
+        assert headline in found.recent_signals, headline
+
+
+def test_rival_headlines_are_left_out_only_when_the_page_shows_another_company():
+    cases = [
+        (
+            "harbour gifts baskets raises $2m",
+            "harbour gifts baskets raises $2m. harbour gifts baskets said the money will open a warehouse.",
+            "https://news.example/harbour-gifts-baskets-raise",
+        ),
+        (
+            "Harbour Gifts Baskets Raises $2m",
+            "Harbour Gifts Baskets Raises $2m. See more at https://harbourgiftsbaskets.example/news.",
+            "https://news.example/baskets-raise",
+        ),
+        (
+            "Northwind Clinics Annex Opens in Mombasa",
+            "Northwind Clinics Annex Opens in Mombasa. Northwind Clinics Annex hired two nurses.",
+            "https://news.example/annex-opens",
+        ),
+    ]
+    gifts = _gifts_review(cases[0][0], cases[0][2], page=cases[0][1])
+    assert cases[0][0] not in (gifts.recent_signals or "")
+    gifts = _gifts_review(cases[1][0], cases[1][2], page=cases[1][1])
+    assert cases[1][0] not in (gifts.recent_signals or "")
+    clinic = {"company_name": "Northwind Clinics", "company_website": "https://northwindclinics.example"}
+    pages = PagesRead()
+    pages.add("https://northwindclinics.example", "Northwind Clinics runs outpatient sites. " * 8)
+    pages.add(cases[2][2], cases[2][1])
+    signal = f"- {cases[2][0]} [date: 2026-12-10] [source: {cases[2][2]}]"
+    report = (
+        "# Northwind Clinics\n## Company Overview\n"
+        "- Northwind Clinics runs outpatient sites. [source: https://northwindclinics.example]\n"
+        f"## Service-Relevant Signals\n{signal}\n"
+    )
+    found = review_research(report, lead=clinic, recent_signals=signal, today=TODAY, pages=pages)
+    assert cases[2][0] not in (found.recent_signals or "")
+
+
+def test_a_corrected_sentence_is_not_blocked_as_a_repeat():
+    report = "# Harbour Gifts\n- Harbour Gifts opened a showroom in Lekki [date: 2026-12-12]\n"
+    signal = "- Harbour Gifts opened a showroom in Lekki [date: 2026-12-12] [source: https://news.example/showroom]"
+    memory = ClaimMemory()
+    assert memory.check(
+        "You opened a showroom in Lekki on 3 March 2026.",
+        signal, report, date(2026, 12, 27), "Harbour Gifts",
+    )
+    assert memory.check("You opened a showroom in Lekki.", signal, report, date(2026, 12, 27), "Harbour Gifts") == []
+    assert memory.check(
+        "Your new Lekki showroom will bring more walk-in orders.",
+        signal, report, date(2026, 12, 27), "Harbour Gifts",
+    ) == []
+    still_wrong = memory.check(
+        "Since your Lekki showroom opened in March 2026, orders grew.",
+        signal, report, date(2026, 12, 27), "Harbour Gifts",
+    )
+    assert still_wrong
+
+    passages = [{"source": "https://harbourgifts.example", "text": "The showroom serves 90 customers."}]
+    figures = ClaimMemory()
+    wrong_figure = "Your showroom in Lekki serves 900 customers."
+    right_figure = "Your showroom in Lekki serves 90 customers."
+    assert figures.check(
+        wrong_figure, signal, report, date(2026, 12, 27), "Harbour Gifts",
+        extra=figure_issues(wrong_figure, passages, report),
+    )
+    assert figures.check(
+        right_figure, signal, report, date(2026, 12, 27), "Harbour Gifts",
+        extra=figure_issues(right_figure, passages, report),
+    ) == []
+
+    missing = ClaimMemory()
+    first = "Your website has no client reviews."
+    assert missing.check(first, signal, report, date(2026, 12, 27), "Harbour Gifts", extra=absence_issues(first))
+    reworded = "Your site does not show client reviews."
+    assert absence_issues(reworded)
+    assert missing.check(reworded, signal, report, date(2026, 12, 27), "Harbour Gifts", extra=absence_issues(reworded))
+
+    clinic_report = "# Northwind Clinics\n- Northwind Clinics opened a ward [date: 2026-11-04]\n"
+    clinic_signal = "- Northwind Clinics opened a ward [date: 2026-11-04] [source: https://news.example/ward]"
+    clinic = ClaimMemory()
+    assert clinic.check(
+        "You opened a ward on 2 February 2026.",
+        clinic_signal, clinic_report, date(2026, 12, 27), "Northwind Clinics",
+    )
+    assert clinic.check(
+        "You opened a ward.",
+        clinic_signal, clinic_report, date(2026, 12, 27), "Northwind Clinics",
+    ) == []
+    homes_report = "# Harbour Homes\n- Harbour Homes opened a showroom [date: 2026-12-12]\n"
+    homes_signal = "- Harbour Homes opened a showroom [date: 2026-12-12] [source: https://news.example/homes]"
+    homes = ClaimMemory()
+    assert homes.check(
+        "You opened a showroom on 8 January 2026.",
+        homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes",
+    )
+    assert homes.check(
+        "The showroom gives buyers a place to visit.",
+        homes_signal, homes_report, date(2026, 12, 27), "Harbour Homes",
+    ) == []
 
 
 def test_checks_as_judged_is_kept_on_the_check_event():
