@@ -36,7 +36,19 @@ OPEN_FAILED_RE = re.compile(
     r"this page couldn't be opened|this address is a file|use another source",
     re.IGNORECASE,
 )
-GONE_REASONS = ("expired", "page wouldn't open", "not about them", "not found")
+GONE_REASONS = ("expired", "page wouldn't open", "not about them", "not found", "not supported", "date unclear")
+READER_HEADING_RE = re.compile(r"^\s*The following text is scraped website content:\s*", re.IGNORECASE)
+# What a site shows a program instead of the page: a robot check, a sign-in, or a note about scripts.
+WALL_RE = re.compile(
+    r"just a moment|checking your browser|verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?(?:not a robot|human)"
+    r"|are you (?:a robot|human)|unusual traffic|access (?:to this page )?(?:has been |is )?denied|captcha"
+    r"|(?:enable|requires?|turn on) (?:java ?script|cookies)|java ?script is (?:disabled|not available|required)"
+    r"|(?:log|sign) ?in to (?:continue|see|view)|\b(?:log|sign) ?in\b.{0,80}\bsign ?up\b",
+    re.IGNORECASE | re.DOTALL,
+)
+MAX_WALL_TEXT = 1500  # A real page about someone else is longer, or has none of those words.
+MIN_WALL_WORDS = 4  # Fewer words than this is an empty page with only a site name.
+NOT_READ = "The site showed a robot check, a sign-in page or nothing at all, so this couldn't be checked."
 
 MAX_ADVERT_PAGES = 10
 MAX_SITE_PAGES = 7
@@ -63,6 +75,26 @@ def page_open_failed(text: str) -> tuple[bool, str]:
     if OPEN_FAILED_RE.search(raw):
         return True, raw.strip()
     return False, ""
+
+
+def page_text(text: str) -> str:
+    """What the page itself says, without the heading the reader puts before it."""
+    return READER_HEADING_RE.sub("", text or "").strip()
+
+
+def not_really_read(text: str, address: str, lead: Any) -> bool:
+    """
+    Whether the reader got something other than the page, for a text that doesn't name the company.
+    A blocked page says nothing about who the real one is about.
+    """
+    body = page_text(text)
+    if len(body.split()) < MIN_WALL_WORDS:
+        return True
+    if len(body) <= MAX_WALL_TEXT and WALL_RE.search(body.replace("’", "'")):
+        return True
+    # An address with the company's own domain in it, such as a traffic or directory page, is about them.
+    home = website_host(lead_identity(lead)["company_website"])
+    return bool(home) and re.search(rf"(?<![\w.-]){re.escape(home)}(?![\w-])", urlsplit(address).path.lower()) is not None
 
 
 def own_search_summary(seen: PagesRead = pages) -> dict[str, Any]:
@@ -265,6 +297,41 @@ def _live_read(url: str, seen: PagesRead) -> str:
     return str(text or "")
 
 
+def _search_for(url: str) -> None:
+    """Looks one address up. The search tool keeps what it finds."""
+    GuardedSerperTool()._run(search_query=re.sub(r"^https?://(?:www\.)?", "", url).rstrip("/"))
+
+
+def _judge(url: str, claim: str, text: str, lead: Any, as_of: date, seen: PagesRead) -> dict[str, str]:
+    """Whether this text is about the company, supports the claim and gives it a recent date."""
+
+    def gone(reason: str, detail: str) -> dict[str, str]:
+        return {"url": url, "claim": claim, "reason": reason, "detail": detail}
+
+    owned, _, _ = source_belongs([url], lead, seen)
+    if not mentions_lead_company(text, lead_identity(lead)):
+        if not_really_read(text, url, lead):
+            return gone("page wouldn't open", NOT_READ)
+        owned = False
+    if not owned:
+        return gone("not about them", "The page that loaded is not about this company.")
+    fact = without_comment(claim)
+    if fact and not page_supports_claim(fact, text, company_name=str((lead or {}).get("company_name") or "")):
+        return gone("not supported", "We could not confirm this claim from the page.")
+    span = story_span(text, fact, as_of)
+    if not span:
+        return gone("date unclear", "The story's own date could not be told from the page.")
+    if classify_period(span, as_of) != "recent":
+        return gone("expired", f"The page now dates this {span[0].isoformat()}, which is not within 12 months.")
+    first, last = (day.isoformat() for day in span)
+    return {
+        "url": url,
+        "claim": fact,
+        "confirmed_date": first if first == last else f"{first} to {last}",
+        "status": "kept",
+    }
+
+
 def recheck_earlier_links(
     links: list[Any],
     lead: Any,
@@ -272,105 +339,57 @@ def recheck_earlier_links(
     *,
     pages: PagesRead = pages,
     reader: Any = None,
+    searcher: Any = None,
 ) -> dict[str, Any]:
     """
-    Reopen earlier news links live. Keep an item only when the page still loads,
-    belongs to this company, and is still recent by the date on the page now.
+    Reopen earlier news links live. Keep an item only when the page belongs to this company,
+    still supports the claim, and is still recent by the date it gives now.
     A saved date is never reused.
+
+    Some sites turn programs away. Then the search engine's own text for that same address is
+    checked the same way, and the item is kept only if that passes too.
     """
     as_of = utc_today(date.fromisoformat(str(today)[:10]) if today else None)
     kept: list[dict[str, str]] = []
     gone: list[dict[str, str]] = []
     read = reader or (lambda url: _live_read(url, pages))
+    look_up = searcher or (None if reader else _search_for)
     for item in parse_recheck_links({"recheck_links": links} if not isinstance(links, dict) else links):
-        url = item["url"]
+        url, claim = item["url"], item.get("claim", "")
         text = str(read(url) or "")
         broke, reason = page_open_failed(text)
-        failed = pages.open_failed(url)
-        if broke:
-            status = "404" in f"{text} {reason}"
-            gone.append(
-                {
-                    "url": url,
-                    "claim": item.get("claim", ""),
-                    "reason": "not found" if status else "page wouldn't open",
-                    "detail": reason or text,
-                }
-            )
-            continue
-        if pages.open_failed(url) and not pages.opened(url):
-            failed = pages.open_failed(url)
-            status = "404" in failed
-            gone.append(
-                {
-                    "url": url,
-                    "claim": item.get("claim", ""),
-                    "reason": "not found" if status else "page wouldn't open",
-                    "detail": failed,
-                }
-            )
-            continue
-        if not text.strip():
-            gone.append({"url": url, "claim": item.get("claim", ""), "reason": "not found", "detail": "The page was empty."})
-            continue
-        owned, _, _ = source_belongs([url], lead, pages)
-        identity = lead_identity(lead)
-        about = mentions_lead_company(text, identity)
-        if not owned or not about:
-            gone.append(
-                {
-                    "url": url,
-                    "claim": item.get("claim", ""),
-                    "reason": "not about them",
-                    "detail": "The page that loaded is not about this company.",
-                }
-            )
-            continue
-        company = str((lead or {}).get("company_name") or "")
-        if item.get("claim") and not page_supports_claim(item["claim"], text, company_name=company):
-            gone.append(
-                {
-                    "url": url,
-                    "claim": item.get("claim", ""),
-                    "reason": "not supported",
-                    "detail": "We could not confirm this claim from the page.",
-                }
-            )
-            continue
-        span = story_span(text, item.get("claim", ""), as_of)
-        if not span:
-            gone.append(
-                {
-                    "url": url,
-                    "claim": item.get("claim", ""),
-                    "reason": "date unclear",
-                    "detail": "The story's own date could not be told from the page.",
-                }
-            )
-            continue
-        status = classify_period(span, as_of)
-        if status != "recent":
-            gone.append(
-                {
-                    "url": url,
-                    "claim": item.get("claim", ""),
-                    "reason": "expired",
-                    "detail": f"The page now dates this {span[0].isoformat()}, which is not within 12 months.",
-                }
-            )
-            continue
-        confirmed = span[0].isoformat() if span[0] == span[1] else f"{span[0].isoformat()} to {span[1].isoformat()}"
-        kept.append(
-            {
+        failed = reason if broke else ("" if pages.opened(url) else pages.open_failed(url))
+        if failed:
+            missing = "404" in f"{text} {failed}"
+            found = {
                 "url": url,
-                "claim": item.get("claim", ""),
-                "confirmed_date": span[0].isoformat() if span[0] == span[1] else confirmed,
-                "status": "kept",
+                "claim": claim,
+                "reason": "not found" if missing else "page wouldn't open",
+                "detail": failed,
             }
-        )
+        else:
+            found = _judge(url, claim, page_text(text), lead, as_of, pages)
+        if found.get("reason") == "page wouldn't open":
+            found = _from_search(url, claim, lead, as_of, pages, look_up) or found
+        (kept if found.get("status") == "kept" else gone).append(found)
     result = {"kept": kept, "gone": gone}
     logger.info("Rechecked earlier links: %s", result)
     return result
+
+
+def _from_search(url: str, claim: str, lead: Any, as_of: date, seen: PagesRead, look_up: Any) -> dict[str, str] | None:
+    """The item, when the search engine's text for this same address confirms all of it."""
+    if not seen.found_at(url) and look_up:
+        try:
+            look_up(url)
+        except Exception as exc:  # The page stays unchecked, as it was.
+            logger.info("Couldn't look up %s: %s", url, exc)
+    text = "\n".join(seen.found_at(url))
+    found = _judge(url, claim, text, lead, as_of, seen) if text else {}
+    if found.get("status") != "kept":
+        return None
+    seen.confirm_from_search(url, found["claim"])
+    return {**found, "checked_from": "search result"}
 
 
 REPORTING_RE = re.compile(
@@ -401,6 +420,18 @@ FIGURE_RE = re.compile(
     re.IGNORECASE,
 )
 NAME_RE = re.compile(r"\b([A-Z][A-Za-z'-]{2,})\b")
+# "had approximately 515 website visits". A claim with an action, such as "has opened 12 shops", isn't one.
+MEASURE_RE = re.compile(
+    r"\b(?:had|has|have|having)\s+(?:(?:an?|estimated|approximately|about|around|roughly|nearly|almost|over|only|just|some)\s+)*"
+    r"(?P<number>\d[\d,.]*)\s+(?P<thing>[A-Za-z][\w'-]*(?:\s+[A-Za-z][\w'-]*)?)",
+    re.IGNORECASE,
+)
+NOT_COUNTED = ARTICLE_OR_PREP | HELPER_WORDS | {"and", "or", "during", "per", "each", "last", "every", "while", "as"}
+COMMENT_RE = re.compile(
+    r",\s+(?:which\s+)?(?:highlight|indicat|suggest|reflect|signal|signall|underlin|underscor|demonstrat|impl[yi])"
+    r"(?:s|es|ing|ying|ies)\b.*$",
+    re.IGNORECASE | re.DOTALL,
+)
 WORD_RE = re.compile(r"[A-Za-z][A-Za-z'-]*")
 
 
@@ -575,6 +606,29 @@ def _action_and_object(claim: str, company: set[str]) -> tuple[str, str] | None:
     return action, phrase[-1]
 
 
+def without_comment(claim: str) -> str:
+    """The fact in a claim, without what the agent made of it: "..., highlighting a lack of growth"."""
+    return COMMENT_RE.sub("", (claim or "").strip()).strip()
+
+
+def _measure_on_page(claim: str, page: str) -> bool | None:
+    """
+    For "had about 515 website visits", whether the page gives that number for that thing.
+    None when the claim isn't about a number the company has.
+    """
+    found = MEASURE_RE.search(claim or "")
+    if not found:
+        return None
+    counted = [word for word in found["thing"].lower().split() if word not in NOT_COUNTED]
+    if not counted:
+        return False
+    # Only words that describe the thing may come between, so "40 staff and 12 shops" isn't 40 shops.
+    between = rf"(?:\s+(?!(?:{'|'.join(sorted(NOT_COUNTED))})\b)[A-Za-z][\w'-]*){{0,2}}"
+    number = re.escape(found["number"].rstrip(".,"))
+    thing = re.escape(_stem(counted[-1]))
+    return re.search(rf"(?<![\d.,]){number}{between}\s+{thing}(?:s|es|ing|ed)?\b", page or "", re.IGNORECASE) is not None
+
+
 def page_supports_claim(claim: str, page: str, company_name: str = "") -> bool:
     """Whether the opened page actually supports the saved claim."""
     haystack = normalize_text(page)
@@ -588,6 +642,9 @@ def page_supports_claim(claim: str, page: str, company_name: str = "") -> bool:
     names = _claim_names(claim, company)
     if names and not any(name in page_forms or _stem(name) in page_forms for name in names):
         return False
+    measured = _measure_on_page(claim, page)
+    if measured is not None:
+        return measured
     parsed = _action_and_object(claim, company)
     if not parsed:
         # No action or object we can check, so we cannot confirm the claim.

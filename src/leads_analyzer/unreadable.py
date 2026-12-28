@@ -25,7 +25,10 @@ def cites_unreadable(text: str, seen: PagesRead | None) -> bool:
         return True
     if seen is None:
         return False
-    return any(seen.open_failed(url) and not SOCIAL_BLOCK_RE.search(url) for url in _urls(text))
+    return any(
+        seen.open_failed(url) and not SOCIAL_BLOCK_RE.search(url) and not seen.confirmed_from_search(url, text)
+        for url in _urls(text)
+    )
 
 
 def drop_unreadable_claims(report: str, seen: PagesRead | None) -> str:
