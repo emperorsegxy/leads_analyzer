@@ -1,6 +1,8 @@
 from datetime import date
 from types import SimpleNamespace
 
+import pytest
+
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import (
     CriteriaCheck,
     ValidationResult,
@@ -638,3 +640,53 @@ def test_undated_customer_support_hiring_is_still_rejected():
         "customer support" in issue.lower() or "not confirmed recent" in issue
         for issue in issues
     )
+
+
+# ── Names on their own site aren't news ──────────────────────────────
+
+SHOP_EMAIL = (
+    "Hi Foluke,\n\nOn your Corporate Gift Shop page, a buyer can add Everyday Executive straight to their basket. "
+    "If most quotes come in around Christmas, a buyer who passes on one can drop out of view.\n\n"
+    "Would you be open to a 20-minute call?\n\nBest,\nTobi"
+)
+SHOP_REPORT = (
+    "## Company\n- The Corporate Gift Shop sells the Everyday Executive box [source: https://lekkigift.example/corporate]\n"
+    "## Signals\n- The company opened its Corporate Gift Shop with the Everyday Executive box [source: https://blog.example/a]\n"
+)
+
+
+def _shop(email=SHOP_EMAIL, report=SHOP_REPORT, website="https://www.lekkigift.example/", **more):
+    return email_recency_issues(
+        email, report=report, today=TODAY, company_name="The Lekki Gift Company",
+        contact_name="Foluke Ajayi", sender_name="Tobi Ade", company_website=website, **more,
+    )  # fmt: skip
+
+
+def test_naming_a_shop_on_their_site_isnt_using_old_news_about_it():
+    """Every draft of a real email failed this way, though the last one mentioned no news."""
+    assert _shop() == []
+    # Without their site there's nothing to say the name is a standing one.
+    assert "not confirmed recent" in _shop(website="")[0]
+    # A page that was read counts too, even when the report doesn't quote it.
+    signals_only = "## Signals\n" + SHOP_REPORT.split("## Signals\n")[1]
+    assert _shop(report=signals_only)
+    assert _shop(report=signals_only, own_pages="Corporate Gift Shop / Everyday Executive / ₦25,000") == []
+
+
+@pytest.mark.parametrize(
+    "opening",
+    ["Congrats on the Corporate Gift Shop.", "You opened the Corporate Gift Shop online.", "Your new Corporate Gift Shop stood out."],
+)
+def test_presenting_a_shop_on_their_site_as_news_still_fails(opening):
+    assert "not confirmed recent" in _shop(f"Hi Foluke,\n\n{opening}\n\nWould you be open to a call?")[0]
+
+
+def test_old_news_on_their_own_site_doesnt_become_a_standing_name():
+    old = "In 2018 Carlyle invested in the company [source: https://lekkigift.example/news]"
+    [issue] = _shop("Hi,\n\nCarlyle has backed you.", report=f"## Company\n- {old}\n", own_pages=old)
+    assert "Carlyle" in issue
+
+
+def test_one_shared_holiday_isnt_old_news():
+    report = "## Signals\n- A Christmas hamper guide listed the company in 2024 [source: https://blog.example/b]\n"
+    assert _shop(report=report) == []

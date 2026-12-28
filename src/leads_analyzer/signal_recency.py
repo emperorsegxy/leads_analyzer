@@ -163,6 +163,7 @@ ORDINARY_TOKENS = {
     "active", "actively", "services", "service", "merchant", "merchants",
     "acquisition", "acquisitions", "recruitment", "recruiting", "fintech",
     "pipeline", "wanted", "shows",
+    "christmas", "easter", "ramadan", "valentine", "valentines", "festive",
 }
 PLACE_TOKENS = {
     "ghana", "senegal", "nigeria", "lagos", "cameroon", "liberia",
@@ -804,30 +805,77 @@ def identity_tokens(*values: str) -> set[str]:
     return tokens
 
 
+# "Would you be open to a call?" ends most emails, and it isn't an opening.
+_OPEN_TO_RE = re.compile(r"\bopen (?:to|for)\b", re.IGNORECASE)
+_PRESENTED_AS_NEWS_RE = re.compile(
+    r"\b(?:new|newest|latest|recent|recently|just \w+ed|congrat\w*|now that)\b", re.IGNORECASE
+)
+
+
+def standing_names(report: str, website: str, own_pages: str = "") -> set[str]:
+    """
+    Names their own website shows today, such as a shop, a product or a collection. An email can
+    use one without using old news about it. `own_pages` is text taken from their pages.
+    """
+    from leads_analyzer.company_identity import website_host
+
+    home = website_host(website or "")
+
+    def is_news(line: str) -> bool:
+        return looks_like_event_line(_claim_text(line)) or bool(parse_as_of_period(line))
+
+    lines = [line for line in own_pages.splitlines() if not is_news(line)]
+    in_website = False
+    for raw in (report or "").splitlines():
+        if HEADING_RE.match(raw.strip()):
+            in_website = "what their website shows" in raw.lower()
+            continue
+        urls = URL_RE.findall(raw)
+        theirs = bool(home and urls) and all(website_host(url) == home for url in urls)
+        if (in_website or theirs) and not is_news(raw):
+            lines.append(raw)
+    return {token for line in lines for token in hook_tokens(line) if _is_entity_token(token)}
+
+
+def _told_as_news(email: str, signal: ClassifiedSignal, names: set[str]) -> bool:
+    """Whether a sentence with one of these names presents it as something that happened."""
+    events = {stem for stem in EVENT_STEMS if re.search(rf"\b{stem}", _claim_text(signal.text), re.IGNORECASE)}
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", _OPEN_TO_RE.sub(" ", email or "")):
+        if not names & set(normalize_text(sentence).split()):
+            continue
+        if _PRESENTED_AS_NEWS_RE.search(sentence) or any(re.search(rf"\b{stem}", sentence, re.IGNORECASE) for stem in events):
+            return True
+    return False
+
+
 def _email_mentions_signal(
     email: str,
     signal: ClassifiedSignal,
     ignore_tokens: set[str] | None = None,
     recent_supported: set[str] | None = None,
+    standing: set[str] | None = None,
 ) -> bool:
     ignore = ignore_tokens or set()
     supported = recent_supported or set()
+    if standing and (shared := _shared_with_signal(email, signal, ignore, supported)) and shared <= standing:
+        return _told_as_news(email, signal, shared)
+    return bool(_shared_with_signal(email, signal, ignore, supported))
+
+
+def _shared_with_signal(email: str, signal: ClassifiedSignal, ignore: set[str], supported: set[str]) -> set[str]:
+    """The words that tie an email to a signal. Empty when there are too few to say it does."""
     hook_overlap = (
         (distinctive_hook_tokens(signal.text) - ignore)
         & (distinctive_hook_tokens(email) - ignore)
     ) - supported
     if hook_overlap:
-        return True
+        return hook_overlap
 
     signal_subjects = _role_subject_terms(signal.text, ignore, supported)
-    if not signal_subjects:
-        return False
     shared_subjects = signal_subjects & (subject_term_tokens(email) - ignore)
-    if not shared_subjects:
-        return False
     # One shared role word is not enough. Require at least two subject
     # terms, and most of the signal's subject terms.
-    return len(shared_subjects) >= max(2, len(signal_subjects) // 2 + 1)
+    return shared_subjects if len(shared_subjects) >= max(2, len(signal_subjects) // 2 + 1) else set()
 
 
 def _email_dates_signal(email: str, signal: ClassifiedSignal) -> bool:
@@ -971,6 +1019,8 @@ def email_recency_issues(
     sender_name: str = "",
     sender_company: str = "",
     headline_service: str = "",
+    company_website: str = "",
+    own_pages: str = "",
 ) -> list[str]:
     """Return blocking issues when the email presents old or undated news as current."""
     as_of = utc_today() if today is None else (
@@ -997,6 +1047,7 @@ def email_recency_issues(
         if signal.status == "recent":
             recent_supported |= match_tokens(signal.text)
     recent_supported -= ignore
+    standing = standing_names(report, company_website, own_pages) - ignore
     for signal in facts:
         if signal.status == "recent":
             continue
@@ -1008,6 +1059,7 @@ def email_recency_issues(
             signal,
             ignore,
             recent_supported,
+            standing,
         ):
             continue
         seen_keys.add(key)

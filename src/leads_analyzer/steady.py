@@ -30,6 +30,8 @@ from leads_analyzer.signal_recency import URL_RE, normalize_text, parse_as_of_pe
 # The steps whose results depend only on the research, the lead, the catalogue and our own rules.
 STEADY_STEPS: tuple[Step, ...] = ("qualify", "pains", "rank", "match")
 MAX_NEW_PAINS = 2
+MAX_KNOWN = 20
+UNOPENED = "page wouldn't open"
 SAME_NEWS_DAYS = 45  # The same news on another site, or a job advert put up again.
 
 _HERE = Path(__file__).parent
@@ -172,9 +174,10 @@ def compare(before: Mapping[str, Any] | None, now: Mapping[str, Any], recheck: M
     What's different from the last run: `first`, `rules`, `same` or `changed`.
 
     News that simply wasn't found this time isn't a change, because searches vary. News whose
-    page was opened again and couldn't be confirmed is.
+    page was opened again and couldn't be confirmed is. `back` is the part of `new` that an
+    earlier run already knew.
     """
-    nothing: dict[str, Any] = {"new": [], "gone": [], "facts": []}
+    nothing: dict[str, Any] = {"new": [], "back": [], "gone": [], "facts": []}
     if not before:
         return {"state": "first", **nothing}
     if any(before.get(name) != now[name] for name in ("rules", "lead", "catalogue")):
@@ -191,7 +194,39 @@ def compare(before: Mapping[str, Any] | None, now: Mapping[str, Any], recheck: M
     changed = bool(added or facts or any(_address(item["url"]) in failed for item in missing))
     if not changed:
         return {"state": "same", **nothing}
-    return {"state": "changed", "new": added, "gone": missing, "facts": facts}
+    known = before.get("known") or []
+    back = [item for item in added if any(_known_already(item, other, company) for other in known)]
+    return {"state": "changed", "new": added, "back": back, "gone": missing, "facts": facts}
+
+
+def _known_already(item: Mapping[str, str], other: Mapping[str, str], company: str) -> bool:
+    if other.get("date"):
+        return same_news(item, other, company)
+    return _address(item["url"]) == _address(other["url"]) and _same_claim(item["claim"], other["claim"], company)
+
+
+def still_known(
+    before: Mapping[str, Any] | None, now: dict[str, Any], recheck: Mapping[str, Any], company: str
+) -> dict[str, Any]:
+    """
+    Remembers news from earlier runs that this one couldn't open or didn't find, so it isn't
+    called new when it comes back. News that turned out wrong is forgotten.
+    """
+    wrong = [item for item in recheck.get("gone") or [] if item.get("reason") != UNOPENED]
+    unopened = [
+        {"url": str(item.get("url") or ""), "claim": _plain(str(item.get("claim") or ""))}
+        for item in recheck.get("gone") or []
+        if item.get("reason") == UNOPENED
+    ]
+    known: list[dict[str, str]] = []
+    for item in [*((before or {}).get("news") or []), *((before or {}).get("known") or []), *unopened]:
+        if any(_address(item["url"]) == _address(str(bad.get("url") or "")) for bad in wrong):
+            continue
+        if any(_known_already(other, item, company) for other in now["news"]):
+            continue
+        if not any(_address(item["url"]) == _address(kept["url"]) and item["claim"] == kept["claim"] for kept in known):
+            known.append(dict(item))
+    return {**now, "known": known[:MAX_KNOWN]}
 
 
 def carry_facts(before: Mapping[str, Any] | None, now: dict[str, Any]) -> dict[str, Any]:
