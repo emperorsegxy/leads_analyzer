@@ -119,6 +119,17 @@ def _sender_only_line(line: str, sender_name: str, sender_company: str, sender_t
     return leftover == ""
 
 
+def _signature_apart(body: str, sender_name: str) -> str:
+    """Puts a blank line before a signature that sits right under the last sentence, so it isn't read as one."""
+    lines = body.rstrip().splitlines()
+    for at in range(max(1, len(lines) - 4), len(lines)):
+        line = lines[at].strip()
+        starts = CLOSER_RE.match(line) or line.casefold().startswith(sender_name.casefold())
+        if starts and not any(rest.strip().endswith((".", "?", "!")) for rest in lines[at:]):
+            return "\n".join([*lines[:at], "", *lines[at:]]) if lines[at - 1].strip() else body
+    return body
+
+
 def strip_inline_signature(
     body: str, sender_name: str = "", sender_company: str = "", sender_title: str = ""
 ) -> str:
@@ -129,6 +140,7 @@ def strip_inline_signature(
     """
     if not body or not sender_name:
         return body
+    body = _signature_apart(body, sender_name)
     lines = body.splitlines()
     closer = next((i for i, line in enumerate(lines) if CLOSER_RE.match(line.strip())), None)
     if closer is None:

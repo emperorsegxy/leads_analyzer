@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import inspect
 
+import pytest
+
 from leads_analyzer.crews.email_tracer_crew.email_tracer_crew import EmailTrace
 from leads_analyzer.crews.pain_points_crew.pain_points_crew import (
     BuyerPainProfile,
@@ -24,6 +26,7 @@ from leads_analyzer.crews.service_matching_crew.service_matching_crew import Ser
 from leads_analyzer.email_trace import collect_evidence, resolve
 from leads_analyzer.lead_pain import align, assign_pain_ids, carry_pain_ids, rank_pains
 from leads_analyzer.pages_read import PagesRead
+from leads_analyzer.email_lines import split_email
 from leads_analyzer.pipeline_logic import clean_body, format_pain_lines, strip_inline_signature
 from leads_analyzer.research_quality import review_research
 
@@ -388,6 +391,19 @@ def test_a_two_line_inline_signature_is_stripped_the_same_way():
     assert "Intake still waits on a callback." in cleaned
     assert cleaned.count("Sam Okafor") == 1
     assert "callback.\nSam Okafor\n3GS Network" not in cleaned
+
+
+@pytest.mark.parametrize("signed", ["Sam Okafor 3GS Network", "Sam Okafor\n3GS Network", "Best,\nSam Okafor", "Sam Okafor, Partnerships Lead"])
+def test_a_signature_right_under_the_last_sentence_is_not_part_of_the_message(signed):
+    """A real email showed the sender's name in its last paragraph and again as the signature."""
+    body = f"Hi Kola,\n\nYour quote form is clear.\n\nWould a call help?\n{signed}"
+    parts = split_email(strip_inline_signature(body, "Sam Okafor", "3GS Network"), "Sam Okafor")
+    assert ([line.text for line in parts.lines], parts.sign_off) == (["Your quote form is clear.", "Would a call help?"], signed)
+
+
+def test_a_last_sentence_that_starts_with_the_senders_name_is_kept():
+    body = "Hi Kola,\n\nI can set it up.\nSam Okafor from our team can join too."
+    assert strip_inline_signature(body, "Sam Okafor", "3GS Network") == body
 
 
 def test_a_body_sentence_that_names_the_sender_company_is_kept():

@@ -168,6 +168,41 @@ def test_a_pain_goes_when_the_news_behind_it_cannot_be_confirmed(run):
     assert _names(again.data) == [INTAKE]
 
 
+BLOCKED = {"url": f"{SITE}/jobs/billing", "claim": "Northwind Clinics advertised for a patient billing manager", "reason": "page wouldn't open"}
+
+
+def test_news_that_comes_back_after_its_page_was_blocked_is_not_called_new(run):
+    """A real page showed a robot check on one run and opened on the next, and its old news came back as new."""
+    first = run(OPENED, recheck={"kept": [], "gone": [BLOCKED]})
+    again = run(f"{OPENED}\n{HIRING}", previous=first.data)
+    compared = again.data["research"]["compared"]
+    # The last results were judged without it, so what it touches is still worked out again.
+    assert compared["state"] == "changed"
+    assert [item["url"] for item in compared["back"]] == [BLOCKED["url"]]
+    assert compared["back"] == compared["new"]
+    # Once it's in, the next run has nothing to do.
+    assert run(f"{OPENED}\n{HIRING}", previous=again.data).data["research"]["compared"]["state"] == "same"
+
+
+def test_news_one_run_missed_is_still_known_two_runs_later(run):
+    first = run(OPENED)
+    second = run(HIRING, previous=first.data)  # Changed, and it didn't find the first news.
+    third = run(f"{OPENED}\n{HIRING}", previous=second.data)
+    assert [item["url"] for item in third.data["research"]["compared"]["back"]] == [f"{SITE}/news/karen"]
+
+
+def test_other_news_on_a_page_that_was_blocked_is_still_new(run):
+    other = f"- Northwind Clinics closed its Nakuru pharmacy branch [date: 2026-12-10] [source: {BLOCKED['url']}]"
+    first = run(OPENED, recheck={"kept": [], "gone": [BLOCKED]})
+    compared = run(f"{OPENED}\n{other}", previous=first.data).data["research"]["compared"]
+    assert (len(compared["new"]), compared["back"]) == (1, [])
+
+
+def test_news_that_was_wrong_is_forgotten(run):
+    first = run(OPENED, recheck={"kept": [], "gone": [{**BLOCKED, "reason": "not supported"}]})
+    assert first.data["research"]["basis"]["known"] == []
+
+
 def test_news_a_search_missed_is_not_a_change(run):
     first = run(f"{OPENED}\n{HIRING}")
     again = run(OPENED, previous=first.data, **_different())

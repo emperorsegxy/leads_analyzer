@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from crewai.flow import Flow, listen, start
 
 from leads_analyzer.catalogue import format_catalogue_for_prompt
+from leads_analyzer.company_identity import website_host
 from leads_analyzer.crews.email_drafter_crew.email_drafter_crew import EmailDrafterCrew, OutreachEmail
 from leads_analyzer.crews.email_tracer_crew.email_tracer_crew import EmailTracerCrew
 from leads_analyzer.crews.email_validator_crew.email_validator_crew import EmailValidatorCrew
@@ -59,6 +60,7 @@ from leads_analyzer.steady import (
     settle_pains,
     settle_score,
     settle_scores,
+    still_known,
     usable,
 )
 from leads_analyzer.paths import (
@@ -502,8 +504,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         if self.compared["state"] != "same":
             if self.compared["state"] != "changed":
                 self.previous = {}
-                return now
-            return carry_facts(before, now)
+                return still_known(before, now, self.state.recheck, self.state.company_name)
+            return carry_facts(before, still_known(before, now, self.state.recheck, self.state.company_name))
         # The same facts in the words the pains were written from. What was opened today is still today's.
         self._use_research(
             {
@@ -776,6 +778,13 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         lead = self.ranking.lead_pain.id
         return lead in self.settled_pains and lead == self.previous["rank"]["lead_pain"].get("id")
 
+    def _own_words(self) -> str:
+        """What the pages on the company's own site say, as far as research kept it."""
+        home = website_host(self.state.company_website or "")
+        return "\n".join(
+            item["text"] for item in self.state.page_passages or [] if home and website_host(item["source"]) == home
+        )
+
     def _known_figures(self) -> str:
         """Figures we supplied ourselves, so no page has to give them."""
         state = self.state
@@ -989,6 +998,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 sender_name=self.state.sender_name,
                 sender_company=self.state.sender_company,
                 headline_service=self.state.headline_service,
+                company_website=self.state.company_website,
+                own_pages=self._own_words(),
             )
             if recency_issues:
                 validation = apply_email_recency_gate(validation, recency_issues)
