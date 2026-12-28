@@ -109,9 +109,10 @@ service_opportunity_task:
     directly addresses this pain? 1 = nothing relevant, 10 = a service
     built precisely for this problem type, proven with similar clients.
     Give 5 or more only if the service's own deliverables would fix this
-    pain. A service that works in the same area but fixes something else,
-    such as one that finds new partners when the pain is paying existing
-    ones, gets 4 or less.
+    pain. Give 4 if they would fix a real part of it but leave the rest.
+    A service that works in the same area but fixes something else, such
+    as one that finds new partners when the pain is paying existing ones,
+    gets 3 or less.
 
     addressability (1–10): given the company's stage, size, and context,
     can we realistically deliver meaningful relief within 90 days? Score

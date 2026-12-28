@@ -11,6 +11,7 @@ from leads_analyzer.crews.pain_rating_crew.pain_rating_crew import (
 from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
     ServiceRecommendation,
 )
+from leads_analyzer.flows.leads_flow import LeadsAnalyzerFlow
 from leads_analyzer.lead_pain import (
     align,
     choose_service,
@@ -217,10 +218,55 @@ def test_a_problem_we_can_fix_beats_a_more_urgent_one_we_cant():
     result = rank(COMMISSIONS, WEBSITE)
     assert result.lead_pain.pain == WEBSITE["pain"]
     # Even when the other one has the higher score.
-    result = rank(pain("Unfixable", (10, 10, 10), (4, 9, 9)), WEBSITE)
+    result = rank(pain("Unfixable", (10, 10, 10), (3, 9, 9)), WEBSITE)
     assert result.lead_pain.pain == WEBSITE["pain"]
     [passed] = result.passed_over
-    assert passed.reason == "Our best service scored 4 out of 10 for fixing it, and a lead pain needs at least 5."
+    assert passed.reason == "Our best service scored 3 out of 10 for fixing it, so it would fix something else."
+
+
+MINOR = pain("The newsletter has no archive", (4, 5, 5), (8, 6, 6), ["Content Command Centre™"])
+
+
+def test_a_much_bigger_problem_we_can_partly_fix_leads_over_a_minor_one():
+    """A real run led with a pain of impact 4.7 over one of 8.7 whose best service scored 4."""
+    big = pain("Orders are lost between branches", (9, 8, 9), (4, 6, 6))
+    result = rank(MINOR, big)
+    assert (result.lead_pain.pain, result.lead_pain.service_fit) == (big["pain"], 4)
+    assert (result.lead_pain.buyer_impact_score, result.ranked_pain_points[1].buyer_impact_score) == (8.7, 4.7)
+    assert (result.lead_pain_reasoning, result.passed_over) == (big["opening_case"], [])
+
+
+@pytest.mark.parametrize(
+    "bigger",
+    [
+        pain("Only a bit bigger", (7, 8, 7), (4, 7, 7)),
+        pain("Not urgent", (10, 6, 10), (4, 6, 6)),
+        pain("Too abstract", (9, 8, 9), (4, 6, 6), worth_opening_with=False),
+        pain("Fixes something else", (9, 8, 9), (3, 8, 8)),
+        pain("No service", (9, 8, 9), (4, 6, 6), []),
+        pain("We'd do it badly", (8, 8, 8), (4, 1, 1)),  # Impact and fit together put it lower.
+    ],
+    ids=lambda p: p["pain"],
+)
+def test_a_problem_we_can_partly_fix_leads_only_when_the_rest_is_right(bigger):
+    assert rank(MINOR, bigger).lead_pain.pain == MINOR["pain"]
+
+
+def test_a_partly_fixable_problem_says_why_it_was_passed_over():
+    [passed] = rank(MINOR, pain("Only a bit bigger", (7, 8, 7), (4, 7, 7))).passed_over
+    assert passed.reason == (
+        "Our best service scored 4 out of 10 for fixing it, so it has to hurt them far more than a problem we can fix fully."
+    )
+
+
+@pytest.mark.parametrize(
+    ("fit", "said"), [(5, ""), (4, "fixes only part of this"), (3, "doesn't fix this itself")]
+)
+def test_the_later_steps_are_told_what_not_to_promise(fit, said):
+    flow = LeadsAnalyzerFlow()
+    flow._use_ranking(rank(pain("Orders are lost", ours=(fit, 6, 6))))
+    assert said in flow.state.lead_pain
+    assert ("never promise" in flow.state.lead_pain) is bool(said)
 
 
 def test_urgency_still_decides_between_problems_we_can_fix():

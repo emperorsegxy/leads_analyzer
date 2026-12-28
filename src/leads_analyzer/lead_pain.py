@@ -34,6 +34,10 @@ from leads_analyzer.crews.service_matching_crew.service_matching_crew import (
 BUYER_WEIGHT, OPPORTUNITY_WEIGHT = 0.55, 0.45
 MIN_URGENCY = 7
 MIN_FIT = 5
+# A service at this score fixes a real part of the pain. That's enough to lead with only when the
+# pain hurts them far more than the best one we can fix. Anything lower fixes something else.
+PART_FIT = 4
+FAR_MORE_IMPACT = 3.0
 # The matching agents are told to cut anything below this, but they don't always do it.
 MIN_MATCH = 4
 
@@ -72,12 +76,43 @@ def _rate(pain: ScoredPain, catalogue: str) -> RatedPain:
     )
 
 
+def _short_of_fit(fit: int) -> str:
+    said = f"Our best service scored {fit} out of 10 for fixing it"
+    if fit < PART_FIT:
+        return f"{said}, so it would fix something else."
+    return f"{said}, so it has to hurt them far more than a problem we can fix fully."
+
+
+def _far_bigger(pair: tuple[RatedPain, ScoredPain], lead: RatedPain) -> bool:
+    """Whether a pain we can partly fix is so much bigger than the lead that it should lead."""
+    rating, pain = pair
+    return (
+        bool(rating.matching_services)
+        and PART_FIT <= pain.service_fit < MIN_FIT
+        and pain.urgency >= MIN_URGENCY
+        and pain.worth_opening_with
+        and round(rating.buyer_impact_score - lead.buyer_impact_score, 1) >= FAR_MORE_IMPACT
+    )
+
+
+def promise_limit(pain: RatedPain) -> str:
+    """What the offer and the email mustn't claim, when no service fixes this pain fully."""
+    if pain.service_fit is None or pain.service_fit >= MIN_FIT:
+        return ""
+    if pain.service_fit < PART_FIT:
+        return "our service doesn't fix this itself, so never promise that it does"
+    return "our service fixes only part of this, so never promise to fix all of it"
+
+
 def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
     """
     The pain to lead with is the highest priority one that we have a service for, that the
     service really treats, that is urgent, and that would make the contact stop. If no pain
     meets all four, the last rules are dropped first. Fit comes before urgency, because an
     urgent pain we can't fix makes an email that offers the wrong thing.
+
+    A pain our service only partly fixes takes the lead from one it fixes when it has the higher
+    priority and hurts them far more. Otherwise a minor pain leads just because it's easy to fix.
     """
     if not scores.pains:
         raise ValueError("No pains were scored.")
@@ -88,11 +123,7 @@ def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
         rating, pain = pair
         checks = [
             (bool(rating.matching_services), "No service in the catalogue treats it."),
-            (
-                pain.service_fit >= MIN_FIT,
-                f"Our best service scored {pain.service_fit} out of 10 for fixing it, "
-                f"and a lead pain needs at least {MIN_FIT}.",
-            ),
+            (pain.service_fit >= MIN_FIT, _short_of_fit(pain.service_fit)),
             (
                 pain.urgency >= MIN_URGENCY,
                 f"Its urgency is {pain.urgency}, and a lead pain needs at least {MIN_URGENCY}.",
@@ -105,6 +136,7 @@ def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
         at = next((i for i, pair in enumerate(rated) if not problems(pair, rules)), None)
         if at is not None:
             break
+    at = next((i for i in range(at) if _far_bigger(rated[i], rated[at][0])), at)
     lead, lead_scores = rated[at]
     return PainPriorityMap(
         ranked_pain_points=[rating for rating, _ in rated],
