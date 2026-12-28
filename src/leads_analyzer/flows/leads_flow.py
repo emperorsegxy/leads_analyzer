@@ -41,6 +41,19 @@ from leads_analyzer.own_reading import (
     read_by_code,
     recheck_earlier_links,
 )
+from leads_analyzer.steady import (
+    STEADY_STEPS,
+    basis,
+    carry_facts,
+    compare,
+    drop_disproved,
+    pains_note,
+    score_note,
+    settle_pains,
+    settle_score,
+    settle_scores,
+    usable,
+)
 from leads_analyzer.paths import (
     archive_run_outputs,
     build_run_meta,
@@ -221,8 +234,13 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     on_event: EventHandler | None = None
     # Results of steps an earlier run finished. Those steps are used, not run.
     earlier: Mapping[Step, Mapping[str, Any]] = {}
+    # The last finished run's results. They're used again when research finds nothing new.
+    previous: Mapping[Step, Mapping[str, Any]] = {}
     limits: DraftLimits = DraftLimits()
     rewrite: Rewrite | None = None
+    compared: Mapping[str, Any] = {}
+    kept_steps: frozenset[Step] = frozenset()
+    settled_pains: set[str] = set()
     pain_names: list[str] = []
     pain_profile: BuyerPainProfile | None = None
     ranking: PainPriorityMap | None = None
@@ -251,6 +269,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         for agent in crew.agents:
             _wait_through_drops(agent.llm)
+            if step in STEADY_STEPS:
+                _least_random(agent.llm)
         crew.task_callback = task_done
         self._emit(step, "started", attempt, tasks=tasks)
         result = crew.kickoff(inputs=inputs)
@@ -418,6 +438,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 research_corpus=corpus,
                 pages=pages,
             )
+        quality.report = drop_disproved(quality.report, recheck, lead)
+        quality.recent_signals = drop_disproved(quality.recent_signals, recheck, lead)
         search_summary = own_search_summary(pages)
         (output_dir() / "own_search.json").write_text(json.dumps(search_summary, indent=2) + "\n", encoding="utf-8")
         (output_dir() / "recheck_links.json").write_text(json.dumps(recheck, indent=2) + "\n", encoding="utf-8")
@@ -438,6 +460,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             }
         )
         self.state.today = quality.today or self.state.today
+        found = self._compare_with_last_run(lead)
         print("      Research complete. Recent signals discovered.")
         print(f"      Signals: {self.state.recent_signals[:120]}...")
         if quality.conflicts or quality.contradictions:
@@ -456,7 +479,44 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             own_search=self.state.own_search,
             recheck=self.state.recheck,
             page_passages=self.state.page_passages,
+            basis=found,
+            compared=dict(self.compared),
         )
+
+    def _compare_with_last_run(self, lead: Mapping[str, Any]) -> dict[str, Any]:
+        """Uses the last run's results again when nothing they rest on has changed. Returns what this run rests on."""
+        lead = {**lead, "funding_stage": self.state.funding_stage}
+        now = basis(self.state.research_report, self.state.recent_signals, lead, self.state.service_catalogue)
+        self.previous = usable(self.previous)
+        last = self.previous.get("research", {})
+        before = last.get("basis")
+        self.compared = compare(before, now, self.state.recheck, self.state.company_name)
+        print(f"      Compared with the last run: {self.compared['state']}.")
+        if self.compared["state"] != "same":
+            if self.compared["state"] != "changed":
+                self.previous = {}
+                return now
+            return carry_facts(before, now)
+        # The same facts in the words the pains were written from. What was opened today is still today's.
+        self._use_research(
+            {
+                **last,
+                "search_problems": self.state.search_problems,
+                "own_search": self.state.own_search,
+                "recheck": self.state.recheck,
+            }
+        )
+        self.earlier = {step: data for step, data in self.previous.items() if step in STEADY_STEPS}
+        self.kept_steps = frozenset(self.earlier)
+        return dict(before)
+
+    def _report(self, step: Step, data: Mapping[str, Any]) -> None:
+        """Sends a step's results. Ones kept from the last run say so. Ones the run started from aren't sent."""
+        if step in self.kept_steps:
+            marks = {"chosen": True} if self.previous[step].get("chosen") else {}
+            self._emit(step, "finished", **data, **marks, kept=True)
+        elif step not in self.earlier:
+            self._emit(step, "finished", **data)
 
     def _use_research(self, data: Mapping[str, Any]) -> None:
         self.state.research_report = data["report"]
@@ -481,11 +541,16 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         else:
             inputs = research_inputs(self.state)
             inputs["research_report"] = report_for_downstream(self.state.research_report)
+            if last := self.previous.get("qualify"):
+                inputs["earlier_result"] = score_note(last, self.compared)
             result = self._run_crew("qualify", QualificationCrew().crew(), inputs)
             score = result.pydantic
             if score is None:
                 raise RuntimeError("Qualification crew did not return a structured LeadScore.")
             score = limit_disputed_contact(score, self.state.contact_title_check)
+            if last:
+                same_contact = self.previous["research"].get("contact_title_check") == self.state.contact_title_check
+                score = settle_score(score, last, self.compared, same_contact)
 
         total = qualification_total(score)
         qualified = is_qualified(score, self.state.threshold)
@@ -497,18 +562,16 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             print(f"      Qualified — score {total}/100.")
         else:
             print(f"      Did not qualify — score {total}/100. Pipeline stops here.")
-        if not earlier:
-            self._emit(
-                "qualify",
-                "finished",
-                # The recomputed total and the lead's own threshold, not the model's copies.
-                **{
-                    **score.model_dump(),
-                    "total_score": total,
-                    "threshold": self.state.threshold,
-                    "qualified": qualified,
-                },
-            )
+        # The recomputed total and the lead's own threshold, not the model's copies.
+        self._report(
+            "qualify",
+            {
+                **score.model_dump(),
+                "total_score": total,
+                "threshold": self.state.threshold,
+                "qualified": qualified,
+            },
+        )
 
     @listen(qualify_lead)
     def analyze_pain_points(self):
@@ -524,6 +587,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         else:
             inputs = research_inputs(self.state)
             inputs["research_report"] = report_for_downstream(self.state.research_report)
+            if last := self.previous.get("pains"):
+                inputs["earlier_result"] = pains_note(last, self.compared)
             result = self._run_crew("pains", PainPointsCrew().crew(), inputs)
             profile = result.pydantic
             if profile is None:
@@ -549,7 +614,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 today=parse_iso_date(self.state.today) if self.state.today else None,
                 company_name=self.state.company_name,
             )
-            assign_pain_ids(profile)
+            if last:
+                self.settled_pains = settle_pains(profile, last, self.compared, self.state.company_name)
+            else:
+                assign_pain_ids(profile)
 
         self.pain_profile = profile
         self.pain_names = [
@@ -567,8 +635,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             profile.strategic_pain_points, "driver"
         )
         print("      Pain point analysis complete.")
-        if not earlier:
-            self._emit("pains", "finished", **profile.model_dump())
+        self._report("pains", profile.model_dump())
 
     @listen(analyze_pain_points)
     def rate_pain_points(self):
@@ -597,6 +664,8 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
                 raise RuntimeError("Pain rating crew did not return structured PainScores.")
             if self.pain_profile:
                 carry_pain_ids(scores, self.pain_profile)
+            if self.settled_pains:
+                scores = settle_scores(scores, self.previous.get("rank", {}), self.settled_pains)
             priority_map = rank_pains(scores, self.state.service_catalogue)
             if self.pain_profile:
                 carry_pain_ids(priority_map, self.pain_profile)
@@ -606,8 +675,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         self._use_ranking(priority_map)
         print(f"      Lead pain identified: {priority_map.lead_pain.pain[:60]}...")
-        if not earlier:
-            self._emit("rank", "finished", **priority_map.model_dump())
+        self._report("rank", priority_map.model_dump())
 
     def _use_ranking(self, priority_map: PainPriorityMap) -> None:
         self.ranking = priority_map
@@ -631,6 +699,10 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
 
         print("\n[5/7] Matching services to lead pain...")
         earlier = self.earlier.get("match")
+        if not earlier and self._same_lead_pain():
+            # The pain that leads is exactly as it was, so the service that treats it is too.
+            earlier = self.previous["match"]
+            self.kept_steps |= {"match"}
         if earlier:
             print("      Using the results from an earlier run.")
             recommendation = ServiceRecommendation.model_validate(earlier)
@@ -687,8 +759,13 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             f"- {item}" for item in (recommendation.services_to_avoid or [])
         )
         print(f"      Headline service: {self.state.headline_service}")
-        if not earlier:
-            self._emit("match", "finished", **recommendation.model_dump())
+        self._report("match", recommendation.model_dump())
+
+    def _same_lead_pain(self) -> bool:
+        if not self.ranking or "match" not in self.previous:
+            return False
+        lead = self.ranking.lead_pain.id
+        return lead in self.settled_pains and lead == self.previous["rank"]["lead_pain"].get("id")
 
     def _known_figures(self) -> str:
         """Figures we supplied ourselves, so no page has to give them."""
@@ -1188,6 +1265,12 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
         print("  Saved: output/lead_summary.md")
         self._archive_current_run()
         print()
+
+
+def _least_random(llm: Any) -> None:
+    """The same question gets closer to the same answer. Models that have no such setting ignore it."""
+    if getattr(llm, "temperature", 0) is None:
+        llm.temperature = 0
 
 
 def _wait_through_drops(llm: Any) -> None:

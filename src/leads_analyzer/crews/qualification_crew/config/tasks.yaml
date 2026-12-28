@@ -82,6 +82,9 @@ icp_and_growth_task:
 
     For each criterion provide the score and a single sentence of evidence
     drawn from the lead fields or the research report.
+
+    EARLIER RESULT
+    {earlier_result}
   expected_output: >
     Two scored criteria in this exact format:
     icp_fit: <score>/20 — <one-sentence rationale>
@@ -154,6 +157,9 @@ signals_analysis_task:
     - 16–20: an active, current window where delay has a cost
 
     For each criterion provide the score and a single sentence of evidence.
+
+    EARLIER RESULT
+    {earlier_result}
   expected_output: >
     Two scored criteria in this exact format:
     budget_signal: <score>/20 — <one-sentence rationale>
@@ -212,6 +218,9 @@ qualification_score_task:
     Echo {threshold} back as the threshold value.
     Keep overall reasoning to 2–4 sharp sentences citing the strongest
     signals from the research report and lead fields.
+
+    EARLIER RESULT
+    {earlier_result}
   expected_output: >
     A structured LeadScore with these exact fields:
     - icp_fit: score (0-20) and rationale

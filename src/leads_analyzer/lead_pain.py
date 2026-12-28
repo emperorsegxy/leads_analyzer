@@ -125,6 +125,7 @@ def rank_pains(scores: PainScores, catalogue: str = "") -> PainPriorityMap:
             for pair in rated[:at]
         ],
         strategic_note=scores.strategic_note,
+        scores=scores.pains,
     )
 
 

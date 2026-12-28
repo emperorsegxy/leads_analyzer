@@ -80,6 +80,7 @@ class PagesRead:
         self._outlines: dict[str, Outline] = {}
         self.searches: list[tuple[str, bool]] = []  # What was searched for, and whether it worked.
         self.failed_opens: dict[str, str] = {}  # Pages that wouldn't open, and the error text.
+        self._confirmed: dict[str, str] = {}  # Claims a search result confirmed when the page wouldn't open.
         self.search_log: list[dict[str, Any]] = []  # Full record of each search the engine ran.
 
     def __bool__(self) -> bool:
@@ -94,6 +95,7 @@ class PagesRead:
         self._outlines.clear()
         self.searches.clear()
         self.failed_opens.clear()
+        self._confirmed.clear()
         self.search_log.clear()
 
     def add(
@@ -135,6 +137,14 @@ class PagesRead:
 
     def open_failed(self, address: str) -> str:
         return self.failed_opens.get(_address(address), "")
+
+    def confirm_from_search(self, address: str, claim: str) -> None:
+        self._confirmed[_address(address)] = claim
+
+    def confirmed_from_search(self, address: str, text: str) -> bool:
+        """Whether this text is the claim that was confirmed. Anything else citing the page still isn't."""
+        claim = self._confirmed.get(_address(address), "")
+        return bool(claim) and claim.lower() in (text or "").lower()
 
     def record_search(
         self,
@@ -203,6 +213,19 @@ class PagesRead:
         """What was read at these addresses, search results included."""
         wanted = {_address(item) for item in addresses}
         return [text for address, text in self._pages if _address(address) in wanted]
+
+    def found_at(self, address: str) -> list[str]:
+        """
+        What the searches showed for this one address. The date a search engine puts beside a
+        result is left out, because it can be the day it last looked.
+        """
+        shown = [
+            f"{result['title']}. {result['snippet']}".strip(". ")
+            for search in self.search_log
+            for result in search["results"]
+            if _address(result["link"]) == _address(address)
+        ]
+        return list(dict.fromkeys(item for item in shown if item))
 
     def add_results(self, found: Any) -> None:
         """Each search result counts on its own. The search itself doesn't, because it repeats the question."""

@@ -63,6 +63,8 @@ class PainPriorityMap(BaseModel):
     # Pains with a higher priority than the lead pain.
     passed_over: list[PassedOverPain] = []
     strategic_note: str
+    # The agents' own scores, so a rerun can keep them. Empty on older runs.
+    scores: list[ScoredPain] = []
 
 
 @CrewBase
