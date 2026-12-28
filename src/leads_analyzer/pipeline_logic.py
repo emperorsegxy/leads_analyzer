@@ -495,4 +495,6 @@ def research_inputs(state: Any) -> dict[str, Any]:
         "notes": state.notes,
         "threshold": state.threshold,
         "service_catalogue": state.service_catalogue,
+        # What the last run decided, when only some of it has to be worked out again.
+        "earlier_result": "None. Judge this lead from scratch.",
     }

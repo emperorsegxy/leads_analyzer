@@ -37,6 +37,7 @@ def run_lead(
     rewrite: Rewrite | None = None,
     service: str | None = None,
     recheck_links: list | None = None,
+    previous: Mapping[Step, Mapping[str, Any]] | None = None,
 ) -> LeadsFlowState:
     """
     Run the whole pipeline and return its final state.
@@ -57,6 +58,12 @@ def run_lead(
     To lead with another service, pass its name from the shortlist as `service`, with
     every step before write. The new ranking and match are sent as their own `finished`
     events, marked `chosen`, and a new email is written around them in up to three drafts.
+
+    To keep a rerun from Research steady, pass `previous`: the same kind of data as
+    `earlier`, from the last run that finished. When research finds nothing that matters
+    has changed, that run's score, pains, ranking and offer are used again, and their
+    `finished` events are marked `kept`. When something has, only what it touches is
+    worked out again. Leave it out to judge the lead from scratch.
 
     CrewAI saves files relative to the process's working directory, so one
     process can only run one lead at a time. To run several at once, start a
@@ -81,6 +88,7 @@ def run_lead(
             flow = LeadsAnalyzerFlow()
             flow.on_event = on_event
             flow.earlier = earlier
+            flow.previous = {} if earlier else previous or {}
             flow.rewrite = rewrite
             if check_only:
                 flow.limits = CHECK_ONLY

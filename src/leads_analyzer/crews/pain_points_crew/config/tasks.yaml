@@ -143,6 +143,9 @@ operational_pain_task:
     solve them — but mark it clearly as outside catalogue rather than
     blending it in silently. Do not force a catalogue connection that is
     not genuinely there.
+
+    EARLIER RESULT
+    {earlier_result}
   expected_output: >
     A list of 3-5 operational pain points. For each:
     - Pain: one sharp sentence naming the specific friction
@@ -227,6 +230,9 @@ strategic_pain_task:
     mark it clearly as outside catalogue rather than blending it in
     silently. Do not force a catalogue connection that is not genuinely
     there.
+
+    EARLIER RESULT
+    {earlier_result}
   expected_output: >
     A list of 2-4 strategic pain points. For each:
     - Challenge: one sharp sentence on the strategic problem
@@ -284,6 +290,9 @@ pain_points_synthesis_task:
     the conversation.
 
     Keep buyer_context in third person. Do not switch to "you" or "your".
+
+    EARLIER RESULT
+    {earlier_result}
   expected_output: >
     A structured BuyerPainProfile with these sections:
     - buyer_context: the buyer portrait and emotional mode in third
