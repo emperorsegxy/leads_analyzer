@@ -33,7 +33,14 @@ from leads_analyzer.evidence import (
     text_reuses_excluded_claim,
 )
 from leads_analyzer.figures import figure_issues, page_passages, passages_note
-from leads_analyzer.lead_pain import align, assign_pain_ids, carry_pain_ids, merge_repeated_pains, rank_pains
+from leads_analyzer.lead_pain import (
+    align,
+    assign_pain_ids,
+    carry_pain_ids,
+    merge_repeated_pains,
+    promise_limit,
+    rank_pains,
+)
 from leads_analyzer.own_reading import (
     merge_rechecked_signals,
     own_search_summary,
@@ -680,10 +687,12 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
     def _use_ranking(self, priority_map: PainPriorityMap) -> None:
         self.ranking = priority_map
         lead = priority_map.lead_pain
+        # Every later step reads this, so none of them promises more than the service does.
+        limit = f", {promise}" if (promise := promise_limit(lead)) else ""
         self.state.lead_pain = (
             f"{lead.pain} "
             f"[priority: {lead.priority_score:.1f}, "
-            f"services: {', '.join(lead.matching_services)}]"
+            f"services: {', '.join(lead.matching_services)}{limit}]"
         )
         self.state.lead_pain_reasoning = priority_map.lead_pain_reasoning
         self.state.pain_strategic_note = priority_map.strategic_note
