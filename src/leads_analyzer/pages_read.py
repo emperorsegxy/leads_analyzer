@@ -24,6 +24,7 @@ from leads_analyzer.company_identity import (
     site_country,
     website_host,
 )
+from leads_analyzer.people import name_key
 from leads_analyzer.signal_recency import normalize_text
 
 LAUNCH_RE = re.compile(
@@ -242,7 +243,7 @@ class PagesRead:
 
     def name_person(self, person: str, lead: Any) -> bool:
         """Whether any page names this person and is about, or belongs to, the lead's company."""
-        words = normalize_text(person).split()
+        words = name_key(person).split()
         if not words:
             return False
         ends = (words[0], words[-1])
@@ -252,7 +253,7 @@ class PagesRead:
         identity = lead_identity(lead)
         home = website_host(identity.get("company_website", ""))
         return any(
-            name.search(normalize_text(text))
+            name.search(name_key(text))
             and ((home and website_host(address) == home) or mentions_lead_company(text, identity))
             for address, text in self._pages
         )

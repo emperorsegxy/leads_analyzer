@@ -13,6 +13,7 @@ can tell sourced claims from unsourced ones.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -28,6 +29,26 @@ from leads_analyzer.company_identity import (
 )
 from leads_analyzer.event_details import event_date_on_page, post_date_on_page
 from leads_analyzer.pages_read import JOB_ADDRESS_RE, PagesRead
+from leads_analyzer.people import (
+    CAPITALISED,
+    NAME,
+    NAME_END,
+    NAME_START,
+    PERSON_NAME_RE,
+    TITLE_PHRASE_RE,
+    TitleSpan,
+    find_name,
+    find_titles,
+    may_be_a_board_listing,
+    name_key,
+    names_a_place_or_organisation,
+    names_match,
+    title_fits,
+    title_length,
+    title_weight,
+    titles_confusable,
+    titles_equivalent,
+)
 from leads_analyzer.source_ownership import OWNED_RE, owned_tag, source_belongs
 from leads_analyzer.signal_recency import (
     AS_OF_TAG_RE,
@@ -151,38 +172,7 @@ LEAD_FIELDS = (
     ("contact_title", "Contact title"),
 )
 
-PERSON_NAME_RE = re.compile(
-    r"\b([A-Z][a-z]+(?:\s+[A-Z]\.)?(?:\s+[A-Z][a-z]+)+)\b"
-)
-_DEPARTMENT = (
-    r"(?:sales|marketing|operations|legal|corporate\s+services|finance|projects?|business\s+development|"
-    r"human\s+resources|hr|commercial|construction|technology|products?|customer\s+(?:experience|service)|"
-    r"facilit(?:y|ies)|investments?|strategy|communications)"
-)
-TITLE_PHRASE_RE = re.compile(
-    # Without the first word, a Deputy CEO would read as the CEO.
-    r"\b((?:(?:Deputy|Acting|Interim|Assistant|Associate|Vice|Former)[\s-]+)?(?:"
-    r"Group\s+Chief\s+Executive(?:\s+Officer)?|"
-    r"Group\s+CEO|"
-    r"Chief\s+Executive(?:\s+Officer)?|"
-    r"CEO|"
-    r"CFO|COO|CTO|CMO|"
-    r"Co-?Founder|Founder|"
-    r"Managing\s+Director(?:\s*/\s*CEO)?|"
-    r"President|"
-    r"Chair(?:man|woman|person)?|"
-    r"Country\s+Manager|"
-    r"Head(?:\s*,\s*|\s+of\s+)[A-Z][\w\s,&/-]{1,50}|"
-    r"Team\s+Lead(?:\s*,\s*|\s+of\s+)?[\w\s,&/-]{0,40}|"
-    r"General\s+Manager"
-    rf"(?:\s*[,–—-]?\s*(?:(?:of|for)\s+)?{_DEPARTMENT}(?:\s*(?:&|/|,|and)\s*{_DEPARTMENT})*)?"
-    r"))\b",
-    re.IGNORECASE,
-)
-MARKDOWN_TEAM_RE = re.compile(
-    r"\*\*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\*\*\s*"
-    r"([A-Z][^\n*]{2,80})"
-)
+MARKDOWN_TEAM_RE = re.compile(rf"\*\*({NAME})\*\*\s*({CAPITALISED}[^\n*]{{1,79}})")
 YEAR_FOUNDED_RE = re.compile(
     r"(?:\*\*)?(?:year\s+founded|founded(?:\s+in)?|established(?:\s+in)?|"
     r"incorporation(?:\s+year)?|incorporated(?:\s+in)?|registration\s+year|"
@@ -214,9 +204,6 @@ WEBSITE_LABEL_RE = re.compile(
 )
 SOURCES_HEADING_RE = re.compile(r"^#{1,6}\s+.*\bsources\b", re.IGNORECASE)
 LEADERSHIP_HEADING_RE = re.compile(r"^#{1,6}\s+.*leadership", re.IGNORECASE)
-CEO_FAMILY = {"ceo", "group ceo"}
-# The exact titles that only one person at a company holds.
-TOP_TITLE_RE = re.compile(r"^(?:group )?(?:managing director|ceo)(?:(?: and)? (?:managing director|ceo))?$")
 LOCATION_LABEL_RE = re.compile(
     r"(?:\*\*)?\s*"
     r"(?:headquarters\s+location|hq\s+location|headquarters|hq|location)"
@@ -877,74 +864,6 @@ def extract_research_industry_text(report: str) -> str:
     return ""
 
 
-def normalize_title(title: str) -> str:
-    text = _normalize_text(title)
-    replacements = (
-        ("group chief executive officer", "group ceo"),
-        ("group chief executive", "group ceo"),
-        ("chief executive officer", "ceo"),
-        ("chief executive", "ceo"),
-    )
-    for source, dest in replacements:
-        text = text.replace(source, dest)
-    return text
-
-
-def title_core(title: str) -> str:
-    text = normalize_title(title)
-    text = re.sub(r"\bof\b.*", "", text).strip()
-    text = re.sub(r"\b(?:the|a|an|new|current)\b", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def _roles(title: str) -> set[str]:
-    """Each job in a joined title: "Curator and CEO" is a curator and a CEO."""
-    parts = re.split(r"[/&,|+]|\band\b", title, flags=re.IGNORECASE)
-    return {core for part in parts if (core := title_core(part))}
-
-
-def titles_equivalent(lead_title: str, research_title: str) -> bool:
-    """Whether two titles for the same person agree. One can say less than the other."""
-    lead_core = title_core(lead_title)
-    research_core = title_core(research_title)
-    if not lead_core or not research_core:
-        return True
-    # Whole jobs are compared, so "Deputy CEO" and "Group CEO" still aren't "CEO".
-    ours, theirs = _roles(lead_title), _roles(research_title)
-    if ours <= theirs or theirs <= ours:
-        return True
-    short, long = sorted((lead_core, research_core), key=len)
-    return short == long or (short == "general manager" and long.startswith("general manager "))
-
-
-def _top_roles(core: str) -> set[str]:
-    if not TOP_TITLE_RE.match(core):
-        return set()
-    return {role for role in ("managing director", "ceo") if role in core}
-
-
-def titles_confusable(lead_title: str, research_title: str) -> bool:
-    """Roles outreach can easily mix up, such as CEO, Group CEO and Managing Director/CEO."""
-    lead_core = title_core(lead_title)
-    research_core = title_core(research_title)
-    if not lead_core or not research_core:
-        return False
-    if lead_core == research_core:
-        return True
-    if lead_core in CEO_FAMILY and research_core in CEO_FAMILY:
-        return True
-    # "Managing Director/CEO" clashes with "CEO", but a separate MD and CEO is normal.
-    return bool(_top_roles(lead_core) & _top_roles(research_core))
-
-
-def names_match(contact_name: str, found_name: str) -> bool:
-    contact = _normalize_text(contact_name)
-    found = _normalize_text(found_name)
-    if not contact or not found:
-        return False
-    return contact == found or contact in found or found in contact
-
-
 NON_PERSON_TOKENS = {
     "nigeria", "ghana", "senegal", "lagos", "london", "africa",
     "limited", "company", "group", "online", "travel", "united", "kingdom",
@@ -986,20 +905,6 @@ ROLE_WORD_RE = re.compile(
     r"ceo|cfo|coo|cto|cmo)\b",
     re.IGNORECASE,
 )
-HYPHENATED_NAME_TAIL_RE = re.compile(r"(?:-[A-Z][A-Za-z]+)+")
-
-
-class _NameSpan:
-    def __init__(self, start: int, end: int, person: str):
-        self._start = start
-        self._end = end
-        self.person = person
-
-    def start(self) -> int:
-        return self._start
-
-    def end(self) -> int:
-        return self._end
 
 
 def _looks_like_role_title(title: str) -> bool:
@@ -1011,18 +916,10 @@ def _looks_like_role_title(title: str) -> bool:
     return bool(TITLE_PHRASE_RE.search(text) or ROLE_WORD_RE.search(text))
 
 
-def _title_richness(title: str) -> tuple[int, int, int]:
+def _title_richness(title: str) -> tuple[int, int, int, int]:
     text = title or ""
-    core = title_core(text)
     compound = 1 if re.search(r"&| and |/", text, re.IGNORECASE) else 0
-    return (compound, len(core.split()), len(text))
-
-
-def _extend_hyphenated_name(line: str, end: int, person: str) -> tuple[str, int]:
-    extra = HYPHENATED_NAME_TAIL_RE.match(line[end:] or "")
-    if not extra:
-        return person, end
-    return person + extra.group(0), end + extra.end()
+    return (title_weight(text), compound, title_length(text), len(text))
 
 
 def _name_in_location_context(line: str, start: int, name: str) -> bool:
@@ -1032,7 +929,7 @@ def _name_in_location_context(line: str, start: int, name: str) -> bool:
     if LOCATION_PREPOSITION_RE.search(prefix) and LOCATION_CONTEXT_RE.search(line or ""):
         return True
     if LOCATION_PREPOSITION_RE.search(prefix) and re.search(
-        rf"\b{re.escape(name)}\b",
+        rf"{NAME_START}{re.escape(name)}{NAME_END}",
         line or "",
     ):
         # "based in Place-Name" without a separate location label still counts
@@ -1047,7 +944,7 @@ def _name_in_location_context(line: str, start: int, name: str) -> bool:
 
 
 LOCATION_NAME_RE = re.compile(
-    r"\b([A-Z][A-Za-z]+(?:(?:\s+|-)[A-Z][A-Za-z]+)+)\b"
+    rf"\b([A-Z][A-Za-z]+(?:(?:\s+|-)[A-Z][A-Za-z]+)+)\b|({NAME})"
 )
 BASED_IN_PLACE_RE = re.compile(
     r"\b(?:based in|located in|headquartered in|offices? in)\s+([^\[.\n]+)",
@@ -1071,16 +968,16 @@ def _location_names_in_text(text: str) -> set[str]:
         if not location_line:
             continue
         for match in LOCATION_NAME_RE.finditer(line):
-            names.add(_normalize_text(match.group(1)))
+            names.add(name_key(match.group(0)))
         based = BASED_IN_PLACE_RE.search(line)
         if based:
-            names.add(_normalize_text(based.group(1)))
+            names.add(name_key(based.group(1)))
     names.discard("")
     return names
 
 
 def _name_matches_location(name: str, location_names: set[str]) -> bool:
-    key = _normalize_text(name)
+    key = name_key(name)
     if not key:
         return False
     if key in location_names:
@@ -1089,10 +986,10 @@ def _name_matches_location(name: str, location_names: set[str]) -> bool:
 
 
 def _looks_like_person_name(name: str, company_name: str = "") -> bool:
-    tokens = _normalize_text(name).split()
-    if len(tokens) < 2:
+    tokens = name_key(name).split()
+    if len(tokens) < 2 or names_a_place_or_organisation(name):
         return False
-    company_tokens = set(_normalize_text(company_name).split())
+    company_tokens = set(name_key(company_name).split())
     if any(token in NON_PERSON_TOKENS or token in company_tokens for token in tokens):
         return False
     if NON_ROLE_TITLE_RE.search(name or ""):
@@ -1111,7 +1008,8 @@ def _mask_title_phrases(line: str) -> str:
     chars = list(line)
     for match in TITLE_PHRASE_RE.finditer(line):
         for index in range(match.start(), match.end()):
-            chars[index] = " "
+            # Not a space, which would join the words on either side into a name.
+            chars[index] = "|"
     return "".join(chars)
 
 
@@ -1120,34 +1018,24 @@ def _person_name_from_match(raw_name: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip(" ,;:-")
 
 
-def _span_gap(left_end: int, right_start: int) -> int:
-    return max(0, right_start - left_end)
-
-
-def _name_between(names: list[tuple[_NameSpan, str]], start: int, end: int) -> bool:
-    for match, _person in names:
-        if match.start() >= start and match.end() <= end:
-            return True
-    return False
+# The most characters between a name and their title.
+MAX_GAP = 48
 
 
 def _title_belongs_to_person(
-    name_match: _NameSpan,
-    title_match: re.Match[str],
-    names: list[tuple[_NameSpan, str]],
+    line: str,
+    name: tuple[int, int],
+    title: TitleSpan,
+    names: list[tuple[int, int, str]],
 ) -> bool:
     """A title belongs to a person only when no other name sits between them."""
-    if title_match.end() <= name_match.start():
-        gap_start, gap_end = title_match.end(), name_match.start()
-        distance = _span_gap(title_match.end(), name_match.start())
-    elif name_match.end() <= title_match.start():
-        gap_start, gap_end = name_match.end(), title_match.start()
-        distance = _span_gap(name_match.end(), title_match.start())
-    else:
+    left, right = sorted((name, (title.start, title.end)))
+    if left[1] > right[0] or right[0] - left[1] > MAX_GAP:
         return False
-    if _name_between(names, gap_start, gap_end):
+    between = names[bisect_left(names, (left[1],)) :]
+    if between and between[0][1] <= right[0]:
         return False
-    return distance <= 48
+    return title_fits(line, name, title)
 
 
 def _clean_markdown_title(title: str) -> str:
@@ -1165,7 +1053,7 @@ def dedupe_person_title_pairs(
     for person, title, line in pairs:
         if not _looks_like_role_title(title):
             continue
-        key = _normalize_text(person)
+        key = name_key(person)
         if not key:
             continue
         current = best.get(key)
@@ -1185,11 +1073,13 @@ def dedupe_person_title_pairs(
 def extract_person_title_pairs(
     text: str,
     company_name: str = "",
+    contact_name: str = "",
 ) -> list[tuple[str, str, str]]:
     """Return (person, title, source line) mentions from research text.
 
     A title is attached only to the person it clearly belongs to. Other names
-    on the same line do not inherit that title.
+    on the same line do not inherit that title. The contact's own name is known, so
+    it's found even where it doesn't look like a name, such as in capitals.
     """
     pairs: list[tuple[str, str, str]] = []
     location_names = _location_names_in_text(text)
@@ -1200,21 +1090,24 @@ def extract_person_title_pairs(
         if LOCATION_LABEL_RE.search(line):
             continue
         masked = _mask_title_phrases(line)
-        names: list[tuple[_NameSpan, str]] = []
+        names: list[tuple[int, int, str]] = []
         for match in PERSON_NAME_RE.finditer(masked):
             person = _person_name_from_match(match.group(1))
-            person, end = _extend_hyphenated_name(line, match.end(), person)
-            span = _NameSpan(match.start(), end, person)
             if _name_in_location_context(line, match.start(), person):
                 continue
             if _name_matches_location(person, location_names):
                 continue
             if _looks_like_person_name(person, company_name):
-                names.append((span, person))
+                names.append((match.start(), match.end(), person))
+        company_spans = find_name(line, company_name)
+        for start, end in find_name(line, contact_name):
+            taken = [(at, stop) for at, stop, _person in names] + company_spans
+            if all(end <= at or start >= stop for at, stop in taken) and not _name_in_location_context(line, start, line[start:end]):
+                names.append((start, end, line[start:end]))
+        names.sort()
         team = MARKDOWN_TEAM_RE.search(line)
         if team and len(names) <= 1:
             person = team.group(1).strip()
-            person, _end = _extend_hyphenated_name(line, team.end(1), person)
             title = _clean_markdown_title(team.group(2))
             if (
                 _looks_like_person_name(person, company_name)
@@ -1224,30 +1117,26 @@ def extract_person_title_pairs(
             ):
                 pairs.append((person, title, line))
                 continue
-        titles = list(TITLE_PHRASE_RE.finditer(line))
+        titles = find_titles(line, [(start, end) for start, end, _person in names])
         if not names or not titles:
             continue
         claimed_titles: set[int] = set()
-        for name_match, person in names:
+        ends = [title.end for title in titles]
+        for start, end, person in names:
+            near = titles[bisect_left(ends, start - MAX_GAP) : bisect_right(ends, end + MAX_GAP + 200)]
             owned = [
                 title
-                for title in titles
-                if id(title) not in claimed_titles
-                and _title_belongs_to_person(name_match, title, names)
+                for title in near
+                if title.start not in claimed_titles
+                and _title_belongs_to_person(line, (start, end), title, names)
             ]
             if not owned:
                 continue
-            nearest = min(
-                owned,
-                key=lambda item: min(
-                    abs(item.start() - name_match.end()),
-                    abs(name_match.start() - item.end()),
-                ),
-            )
-            title_text = nearest.group(1).strip()
+            nearest = min(owned, key=lambda item: min(abs(item.start - end), abs(start - item.end)))
+            title_text = nearest.text.strip()
             if not _looks_like_role_title(title_text):
                 continue
-            claimed_titles.add(id(nearest))
+            claimed_titles.add(nearest.start)
             pairs.append((person, title_text, line))
     return dedupe_person_title_pairs(pairs)
 
@@ -1274,7 +1163,7 @@ def mark_unseen_contact(report: str, lead: Any, pages: PagesRead | None) -> str:
     end = next((n for n in range(start + 1, len(lines)) if HEADING_RE.match(lines[n])), len(lines))
     listed = False
     for number in range(start + 1, end):
-        if _normalize_text(contact) in _normalize_text(lines[number]):
+        if name_key(contact) in name_key(lines[number]):
             bare = UNVERIFIED_TAG_RE.sub("", SOURCE_TAG_RE.sub("", lines[number])).rstrip()
             lines[number] = f"{bare} {LEAD_ONLY_CONTACT}"
             listed = True
@@ -1299,7 +1188,7 @@ def detect_contact_role_conflicts(
         return []
 
     haystack = f"{report or ''}\n{recent_signals or ''}"
-    pairs = extract_person_title_pairs(haystack, data.get("company_name", ""))
+    pairs = extract_person_title_pairs(haystack, data.get("company_name", ""), contact_name)
     conflicts: list[FactConflict] = []
     seen_research: set[str] = set()
     # The report also repeats what the lead said, marked unverified or as one side of a
@@ -1319,7 +1208,11 @@ def detect_contact_role_conflicts(
     for person, title, line in pairs:
         research_value = f"{person}, {title}"
         if contact_name and names_match(contact_name, person):
-            if contact_title and not titles_equivalent(contact_title, title):
+            if (
+                contact_title
+                and not titles_equivalent(contact_title, title)
+                and not may_be_a_board_listing(contact_title, title)
+            ):
                 key = f"role:{research_value}"
                 if key not in seen_research:
                     seen_research.add(key)
@@ -1904,14 +1797,14 @@ def preserve_leadership_section(
     if not roster:
         return collapse_leadership_duplicates(body)
     existing_people = {
-        _normalize_text(person)
+        name_key(person)
         for person, _title, _ in extract_leadership_roster(body, company_name)
     }
     missing = [
         (person, title, line)
         for person, title, line in roster
-        if _normalize_text(person) not in existing_people
-        or person.lower() not in body.lower()
+        if name_key(person) not in existing_people
+        or name_key(person) not in name_key(body)
     ]
     has_heading = any(LEADERSHIP_HEADING_RE.match(line) for line in body.splitlines())
     if has_heading and not missing:
@@ -1923,7 +1816,7 @@ def preserve_leadership_section(
     ]
     seen: set[str] = set()
     for person, title, line in roster:
-        key = _normalize_text(person)
+        key = name_key(person)
         if key in seen:
             continue
         seen.add(key)
@@ -2011,11 +1904,11 @@ def collapse_leadership_duplicates(report: str) -> str:
             [(person, title, line) for person, title, line in parsed]
         )
         rendered = {
-            (_normalize_text(person), title): line for person, title, line in parsed
+            (name_key(person), title): line for person, title, line in parsed
         }
         out.extend(passthrough)
         for person, title, _line in kept:
-            line = rendered.get((_normalize_text(person), title))
+            line = rendered.get((name_key(person), title))
             if line:
                 out.append(line)
 
