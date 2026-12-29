@@ -2,7 +2,7 @@
 
 import pytest
 
-from leads_analyzer.figures import figure_issues, figures, page_passages, passages_note
+from leads_analyzer.figures import count_issues, figure_issues, figures, page_passages, passages_note
 from leads_analyzer.pages_read import PagesRead
 
 SITE = "https://harbourhomes.example"
@@ -104,3 +104,62 @@ def test_research_from_before_the_words_were_kept_is_left_alone():
 )
 def test_figures_are_read_from_text(text, values):
     assert [item.values for item in figures(text)] == values
+
+
+# ── How many things their shop lists ─────────────────────────────────
+
+SHOP_PAGE = "Corporate Gift Shop\nShowing 24 of 40 results\nThe Executive Box\n₦55,000\n"
+
+
+@pytest.fixture(scope="module")
+def shop():
+    seen = PagesRead()
+    seen.add(f"{SITE}/shop", SHOP_PAGE)
+    seen.add("https://other.example/shop", "Showing 9 of 90 results")
+    # Kept though the research never mentions the total, and only from their own site.
+    kept = page_passages("## Shop\n- Sells gift boxes\n", "", LEAD, seen)
+    assert [item["source"] for item in kept] == [f"{SITE}/shop"]
+    return kept
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Your Corporate Gift Shop lists seven selections.",
+        "Your shop has seven named gift boxes, each with a price.",
+        "The shop page shows 24 products.",
+    ],
+)
+def test_a_count_that_isnt_the_shops_own_total_is_caught(shop, claim):
+    [issue] = count_issues(claim, shop)
+    assert "Showing 24 of 40 results" in issue
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Your Corporate Gift Shop lists 40 selections.",
+        "On your shop page, buyers ordering 10+ gifts can request a quote.",
+        "Your shop takes quotes from anyone who orders 20 boxes.",
+        "Your page asks buyers for 10 or more gifts.",
+        "From your shop, we'd start with three boxes.",
+        "Your blog published two posts in May.",
+        "One of your corporate gift boxes would do.",
+    ],
+)
+def test_other_counts_are_left_alone(shop, claim):
+    assert count_issues(claim, shop) == []
+
+
+def test_a_count_is_left_alone_when_no_page_gives_a_total():
+    assert count_issues("Your shop lists seven selections.", [{"source": SITE, "text": "Gift boxes"}]) == []
+    assert count_issues("Your shop lists seven selections.", None) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "total"),
+    [("Showing 1–12 of 1,240 results", 1240), ("Showing all 12 results", 12), ("Showing 24 of 40 products", 40)],
+)
+def test_shops_give_their_total_in_different_ways(line, total):
+    assert count_issues(f"Your shop lists {total:,} products.", [{"source": SITE, "text": line}]) == []
+    assert count_issues("Your shop lists seven products.", [{"source": SITE, "text": line}])

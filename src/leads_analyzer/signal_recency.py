@@ -837,6 +837,15 @@ def standing_names(report: str, website: str, own_pages: str = "") -> set[str]:
     return {token for line in lines for token in hook_tokens(line) if _is_entity_token(token)}
 
 
+def ordinary_words(*texts: str) -> set[str]:
+    """
+    Words that are also written in lower case, so a capital letter doesn't make them a name. A
+    banner in title case, such as "Corporate Christmas Orders Now Open", is full of them.
+    """
+    plain = " ".join(re.sub(r"https?://\S+|\b[\w-]+(?:\.[\w-]+)+\S*", " ", text or "") for text in texts)
+    return {word for word in re.findall(r"(?<![\w'’@/.-])[a-z]{3,}(?![\w@/])", plain) if _is_entity_token(word)}
+
+
 def _told_as_news(email: str, signal: ClassifiedSignal, names: set[str]) -> bool:
     """Whether a sentence with one of these names presents it as something that happened."""
     events = {stem for stem in EVENT_STEMS if re.search(rf"\b{stem}", _claim_text(signal.text), re.IGNORECASE)}
@@ -1047,7 +1056,7 @@ def email_recency_issues(
         if signal.status == "recent":
             recent_supported |= match_tokens(signal.text)
     recent_supported -= ignore
-    standing = standing_names(report, company_website, own_pages) - ignore
+    standing = (standing_names(report, company_website, own_pages) | ordinary_words(email_text, report)) - ignore
     for signal in facts:
         if signal.status == "recent":
             continue

@@ -690,3 +690,16 @@ def test_old_news_on_their_own_site_doesnt_become_a_standing_name():
 def test_one_shared_holiday_isnt_old_news():
     report = "## Signals\n- A Christmas hamper guide listed the company in 2024 [source: https://blog.example/b]\n"
     assert _shop(report=report) == []
+
+
+def test_a_title_case_banner_is_not_a_list_of_names():
+    """The real line that rejected four drafts. All they shared with it was "Corporate" and "Christmas"."""
+    banner = "## Signals\n- **Corporate Christmas Orders Now Open** circular noted [source: https://lekkigift.example/]\n"
+    email = SHOP_EMAIL + "\n\nWe'd turn past corporate quotes into a list."
+    assert _shop(email, report=banner) == []
+    assert "Now Open" in _shop("Hi,\n\nYou opened corporate orders for the Corporate season.", report=banner)[0]
+
+
+def test_a_name_never_written_in_lower_case_is_still_a_name():
+    report = "## Signals\n- Carlyle Group Invested In Corporate Gifting [source: https://news.example/carlyle-group]\n"
+    assert "Carlyle" in _shop("Hi,\n\nCarlyle stands behind your corporate gifting.", report=report)[0]

@@ -33,7 +33,7 @@ from leads_analyzer.evidence import (
     sender_matches_company_person,
     text_reuses_excluded_claim,
 )
-from leads_analyzer.figures import figure_issues, page_passages, passages_note
+from leads_analyzer.figures import count_issues, figure_issues, page_passages, passages_note
 from leads_analyzer.lead_pain import (
     align,
     assign_pain_ids,
@@ -1012,6 +1012,7 @@ class LeadsAnalyzerFlow(Flow[LeadsFlowState]):
             )
             extra += absence_issues(whole)
             extra += figure_issues(whole, self.state.page_passages, self.state.research_report, self._known_figures())
+            extra += count_issues(whole, self.state.page_passages)
             wrong = claims.check(
                 whole, self.state.recent_signals, self.state.research_report,
                 today, self.state.company_name, extra=extra,
