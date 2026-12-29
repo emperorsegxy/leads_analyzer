@@ -10,6 +10,7 @@ import re
 from typing import Any, Iterable, Mapping
 
 from leads_analyzer.company_identity import NOT_THIS_COMPANY_TAG, line_is_not_this_company
+from leads_analyzer.people import PERSON_NAME_RE, name_key, names_match
 from leads_analyzer.research_quality import (
     QUALITY_HEADING,
     UNCONFIRMED_COMPANY,
@@ -368,8 +369,7 @@ def sender_matches_company_person(
     company_people: Iterable[str] | None = None,
 ) -> str:
     """Return the matching company person when the sender name overlaps."""
-    sender = _normalize(sender_name)
-    if not sender or len(sender.split()) < 2:
+    if len(name_key(sender_name).split()) < 2:
         return ""
     people = list(company_people or [])
     if not people:
@@ -377,14 +377,6 @@ def sender_matches_company_person(
 
         people = [person for person, _title, _line in extract_person_title_pairs(report)]
         # Also catch a bare name on a leadership line.
-        for match in re.finditer(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b", report or ""):
+        for match in PERSON_NAME_RE.finditer(report or ""):
             people.append(match.group(1))
-    seen: set[str] = set()
-    for person in people:
-        key = _normalize(person)
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        if key == sender or sender in key or key in sender:
-            return person
-    return ""
+    return next((person for person in people if names_match(sender_name, person)), "")
