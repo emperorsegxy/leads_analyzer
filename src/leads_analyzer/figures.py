@@ -58,6 +58,24 @@ LIMITS = {
 ROUGH_RE = re.compile(r"\b(?:about|around|roughly|nearly|almost|over|more than|some|approximately|close to|just under)\s*$", re.IGNORECASE)
 
 
+# How a shop page gives its own total: "Showing 24 of 40 results".
+TOTAL_RE = re.compile(r"\bshowing\b[^.\n]{0,30}?(?<![\d,])(\d[\d,]*) (?:results|products|items)\b", re.IGNORECASE)
+_WORDS = "two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+NUMBERS = {word: at for at, word in enumerate(_WORDS.split(), 2)}
+# How many things their shop lists. Someone's order, a minimum and our own plans aren't that.
+LISTED_RE = re.compile(
+    rf"\b(?P<count>{'|'.join(NUMBERS)}|\d[\d,]*)\b(?!\s*(?:\+|or (?:more|fewer)))"
+    r"(?:[ -](?!or\b|to\b|of\b|and\b)[\w'’-]+){0,3}? "
+    r"(?:selections|options|boxes|products|items|collections|hampers|gifts|bundles|sets|designs|styles|listings)\b",
+    re.IGNORECASE,
+)
+THEIRS_RE = re.compile(r"\b(?:your|you|their|the) (?:[\w'’-]+ ){0,4}?(?:shop|store|page|site|website|catalogue|collection|range|list|offer|sell|stock|show)s?\b", re.IGNORECASE)
+NOT_LISTED_RE = re.compile(
+    r"\b(?:order(?:s|ed|ing)?|buy(?:s|ing)?|bought|need(?:s|ed)?|want(?:s|ed)?|pick(?:s|ed)?|choos(?:e|es|ing)|chose|select(?:s|ed)?|compar(?:e|es|ing)|combin(?:e|es|ing)|add(?:s|ed|ing)?|send(?:s|ing)?|sent|get(?:s|ting)?|request(?:s|ed)?|for every|at least|minimum|first|next|if|we|we'd|we’d|i'd|i’d|i'll|i’ll)\b[^,.;:]*$",
+    re.IGNORECASE,
+)
+
+
 @dataclass(frozen=True)
 class Figure:
     text: str
@@ -125,6 +143,8 @@ def page_passages(report: str, recent_signals: str, lead: Any, seen: PagesRead) 
             continue
         lines = [line.strip() for line in text.split("\n") if line.strip()]
         spots = [at for at, line in enumerate(lines) if any(_same(item, one, True) for item in figures(line) for one in known)]
+        if home and website_host(address) == home:
+            spots = sorted({*spots, *(at for at, line in enumerate(lines) if TOTAL_RE.search(line))})
         # A price only makes sense beside the page's other prices.
         if any(item.money for at in spots for item in figures(lines[at])):
             prices = [at for at, line in enumerate(lines) if any(item.money for item in figures(line))]
@@ -193,6 +213,34 @@ def figure_issues(email: str, passages: Sequence[Mapping[str, str]] | None, repo
                     f"'{figure.text}' in the email is only {covers} on the page, and the email doesn't say so ('{sentence.strip()}'). "
                     f'The page says: "{text}" ({source}). Say what the figure covers, or use the whole range.'
                 )
+    return list(dict.fromkeys(issues))
+
+
+def count_issues(email: str, passages: Sequence[Mapping[str, str]] | None) -> list[str]:
+    """
+    A count of what their shop lists that isn't the shop's own total. A real email said "seven
+    selections" about a shop that lists 40, because only part of the page had been read.
+    """
+    totals = {
+        int(found[1].replace(",", "")): (found[0], item["source"])
+        for item in passages or []
+        for found in TOTAL_RE.finditer(item["text"])
+    }
+    if not totals:  # Nothing to compare it with.
+        return []
+    issues = []
+    for sentence in re.split(r"(?<=[.?!])\s+|\n+", email):
+        for found in LISTED_RE.finditer(sentence):
+            count = found["count"].lower()
+            number = NUMBERS.get(count) or int(count.replace(",", ""))
+            before = sentence[: found.start()]
+            if number in totals or not THEIRS_RE.search(sentence) or NOT_LISTED_RE.search(before):
+                continue
+            said = "; ".join(f'"{words}" ({source})' for words, source in totals.values())
+            issues.append(
+                f"'{found[0]}' isn't how many their shop lists ('{sentence.strip()}'). The page says: {said}. "
+                "Use the page's own total, or leave the count out."
+            )
     return list(dict.fromkeys(issues))
 
 
