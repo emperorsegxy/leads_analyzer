@@ -71,7 +71,7 @@ LISTED_RE = re.compile(
 )
 THEIRS_RE = re.compile(r"\b(?:your|you|their|the) (?:[\w'’-]+ ){0,4}?(?:shop|store|page|site|website|catalogue|collection|range|list|offer|sell|stock|show)s?\b", re.IGNORECASE)
 NOT_LISTED_RE = re.compile(
-    r"\b(?:order(?:s|ed|ing)?|buy(?:s|ing)?|bought|need(?:s|ed)?|want(?:s|ed)?|for every|at least|minimum|first|next|if|we|we'd|we’d|i'd|i’d|i'll|i’ll)\b[^,.;:]*$",
+    r"\b(?:order(?:s|ed|ing)?|buy(?:s|ing)?|bought|need(?:s|ed)?|want(?:s|ed)?|pick(?:s|ed)?|choos(?:e|es|ing)|chose|select(?:s|ed)?|compar(?:e|es|ing)|combin(?:e|es|ing)|add(?:s|ed|ing)?|send(?:s|ing)?|sent|get(?:s|ting)?|request(?:s|ed)?|for every|at least|minimum|first|next|if|we|we'd|we’d|i'd|i’d|i'll|i’ll)\b[^,.;:]*$",
     re.IGNORECASE,
 )
 

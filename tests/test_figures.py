@@ -144,6 +144,8 @@ def test_a_count_that_isnt_the_shops_own_total_is_caught(shop, claim):
         "Your page asks buyers for 10 or more gifts.",
         "From your shop, we'd start with three boxes.",
         "Your blog published two posts in May.",
+        "Your shop lets a buyer pick two boxes and compare them.",
+        "Your site makes it easy to add three hampers to one basket.",
         "One of your corporate gift boxes would do.",
     ],
 )
